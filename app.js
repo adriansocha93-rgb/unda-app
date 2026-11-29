@@ -3,7 +3,7 @@
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const QS=new URLSearchParams(location.search);
 const KEY='unda-app';
-const SW_V='unda-v3';
+const SW_V='unda-v4';
 if(QS.has('reset')){try{localStorage.removeItem(KEY);localStorage.removeItem(WAVE_KEY);localStorage.removeItem('unda-a2hs');localStorage.removeItem('unda-log');localStorage.removeItem('unda-tester')}catch(e){}history.replaceState(null,'',location.pathname+(QS.has('debug')?'?debug=1':''));location.reload();return}
 const DEBUG=QS.has('debug');
 
@@ -37,8 +37,8 @@ function layout(){
   const fig=QS.has('fig'); // ?fig=1: Figma geometry (status bar + home indicator space), for comparison shots
   if(desk){SC=Math.min(1,(vh-40)/852);stage.style.height='852px'}
   else{const [t,b]=safe();const T=Math.max(t,STANDALONE?20:12),B=Math.max(b,12);
-    SC=fig?vw/393:Math.min(vw/393,(vh-T-B)/763);stage.style.height=(vh/SC)+'px'}
-  stage.style.transform=`scale(${SC})`;stage.style.setProperty('--sc',SC);
+    SC=vw/393;stage.style.height=(vh/SC)+'px'} // ZL-002 pt 9: always full width; the middle zone takes the height difference
+  stage.style.transform=`scale(${SC})`;stage.style.setProperty('--sc',SC);stage.style.setProperty('--H',stage.style.height);
   stage.classList.toggle('flat',desk||fig);
   placeWave();
 }
@@ -72,7 +72,6 @@ function show(id,dir){
   if(dir&&wk&&WAVE_POS[wk]){wave.style.transition='none';wave.style.opacity=0;setWave(wk);requestAnimationFrame(()=>{wave.style.transition='';placeWave()})}else setWave(wk);
   if(id==='s-pair')pairStart();else pairStop();
   if(id==='s-wavelab')wlRender();
-  if(id==='s-home')startMusicSoon();
 }
 
 /* ---------- onboarding top bars ---------- */
@@ -196,42 +195,63 @@ const TRACKS=[
   {t:'Funky Jazz Upbeat',a:'berrydeep',src:'assets/music/track1.mp3',cover:'linear-gradient(135deg,#f7d9a8 0%,#e09e3d 39%,#123d7a 71%)'},
   {t:'House Music',a:'iepmusic',src:'assets/music/track2.mp3',cover:'linear-gradient(135deg,#2ee6d6 0%,#7b2ff7 39%,#3a0ca3 71%)'},
   {t:'Nie pytaj',a:'u_y21m457ekh',src:'assets/music/track3.mp3',cover:'linear-gradient(135deg,#ffd0e8 0%,#ff4fa3 39%,#7a0b5a 71%)'}];
-const AU={ctx:null,el:new Audio(),f:[],g:null,pre:null,playing:false,wanted:false,unlocked:false};
-AU.el.preload='auto';AU.el.playsInline=true;AU.el.setAttribute('playsinline','');
-function audioInit(){
-  if(AU.ctx)return;
-  try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(e){}
-  const C=window.AudioContext||window.webkitAudioContext;if(!C)return;
-  AU.ctx=new C();const src=AU.ctx.createMediaElementSource(AU.el);
-  const spec=[['lowshelf',60],['peaking',250],['peaking',1000],['peaking',4000],['highshelf',12000]];
-  let n=src;AU.pre=AU.ctx.createGain();n.connect(AU.pre);n=AU.pre;
-  for(const [type,fq] of spec){const b=AU.ctx.createBiquadFilter();b.type=type;b.frequency.value=fq;if(type==='peaking')b.Q.value=1.1;b.gain.value=0;n.connect(b);n=b;AU.f.push(b)}
-  AU.g=AU.ctx.createGain();AU.g.gain.value=volGain();n.connect(AU.g);AU.g.connect(AU.ctx.destination);
+/* ZL-002 pt 13 (iOS): the AudioContext is created and resumed only inside the Play tap (a real user gesture;
+   pointerdown is not one on iOS). The <audio> element starts playing on its own first, so music is heard even if
+   the context stays suspended; the 5-band EQ is wired in (createMediaElementSource) only once the context is
+   actually running. audioSession 'playback' is set at start-up, before any context exists (plays in silent mode). */
+try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(e){}
+const AU={ctx:null,el:new Audio(),src:null,f:[],g:null,pre:null,playing:false,wanted:false};
+AU.el.preload='metadata';AU.el.playsInline=true;AU.el.setAttribute('playsinline','');AU.el.setAttribute('webkit-playsinline','');
+function audioCtx(){ // call only from a user gesture
+  try{if(navigator.audioSession&&navigator.audioSession.type!=='playback')navigator.audioSession.type='playback'}catch(e){}
+  const C=window.AudioContext||window.webkitAudioContext;if(!C)return null;
+  if(!AU.ctx){AU.ctx=new C();AU.ctx.onstatechange=()=>{log('audio_ctx',{state:AU.ctx.state});if(AU.ctx.state==='running')audioWire()}}
+  if(AU.ctx.state!=='running'){const pr=AU.ctx.resume();if(pr&&pr.then)pr.then(audioWire,()=>{})}
+  else audioWire();
+  return AU.ctx;
+}
+function audioWire(){ // route <audio> through the EQ once the context runs (never into a suspended context)
+  if(AU.src||!AU.ctx||AU.ctx.state!=='running')return;
+  try{
+    const src=AU.ctx.createMediaElementSource(AU.el);
+    const spec=[['lowshelf',60],['peaking',250],['peaking',1000],['peaking',4000],['highshelf',12000]];
+    let n=src;AU.pre=AU.ctx.createGain();n.connect(AU.pre);n=AU.pre;const f=[];
+    for(const [type,fq] of spec){const b=AU.ctx.createBiquadFilter();b.type=type;b.frequency.value=fq;if(type==='peaking')b.Q.value=1.1;b.gain.value=0;n.connect(b);n=b;f.push(b)}
+    AU.g=AU.ctx.createGain();AU.g.gain.value=volGain();n.connect(AU.g);AU.g.connect(AU.ctx.destination);
+    AU.f=f;AU.src=src;lastDb=[];AU.el.volume=1;log('audio_eq_on',{ctx:AU.ctx.state});
+  }catch(e){log('audio_eq_error',{name:e.name,msg:String(e.message||'').slice(0,120)})}
 }
 const volGain=()=>Math.pow(P.volume/100,1.6);
 let lastDb=[];
-function audioEq(){if(!AU.ctx)return;const t=AU.ctx.currentTime;let mx=0;
+function audioEq(){if(!AU.src||!AU.f.length)return;const t=AU.ctx.currentTime;let mx=0;
   for(let i=0;i<5;i++){const db=Math.max(-1,Math.min(1,W.eq[i]))*9;mx=Math.max(mx,db);if(Math.abs((lastDb[i]??99)-db)>.05){AU.f[i].gain.setTargetAtTime(db,t,.03);lastDb[i]=db}}
   const pre=Math.pow(10,-Math.max(0,mx)*.5/20);if(Math.abs(AU.pre.gain.value-pre)>.005)AU.pre.gain.setTargetAtTime(pre,t,.05)}
 function loadTrack(i,play){P.track=(i+3)%3;persist();const tr=TRACKS[P.track];AU.el.src=tr.src;renderPlayer();if(play)playAudio()}
-async function playAudio(){audioInit();AU.wanted=true;try{if(AU.ctx&&AU.ctx.state!=='running')await AU.ctx.resume();await AU.el.play();AU.playing=true}catch(e){AU.playing=false}renderPlayer()}
+function playAudio(){ // synchronous start (keeps the gesture); result is logged
+  AU.wanted=true;audioCtx();
+  if(!AU.src)AU.el.volume=volGain(); // without the EQ graph (no effect on iOS, which ignores element volume)
+  log('audio_play_attempt',{track:P.track+1,ctx:AU.ctx?AU.ctx.state:'none',session:navigator.audioSession?navigator.audioSession.type:'n/a'});
+  let pr;try{pr=AU.el.play()}catch(e){pr=Promise.reject(e)}
+  return Promise.resolve(pr).then(()=>{AU.playing=true;renderPlayer();log('audio_play_ok',{track:P.track+1,ctx:AU.ctx?AU.ctx.state:'none',eq:!!AU.src})},
+    e=>{AU.playing=false;renderPlayer();log('audio_play_error',{name:e&&e.name,msg:String(e&&e.message||'').slice(0,120),ctx:AU.ctx?AU.ctx.state:'none'})});
+}
 function pauseAudio(){AU.wanted=false;AU.el.pause();AU.playing=false;renderPlayer()}
 AU.el.addEventListener('ended',()=>loadTrack(P.track+1,true));
 AU.el.addEventListener('pause',()=>{AU.playing=false;renderPlayer()});
 AU.el.addEventListener('play',()=>{AU.playing=true;renderPlayer()});
+AU.el.addEventListener('error',()=>{const er=AU.el.error;log('audio_media_error',{code:er&&er.code,track:P.track+1})});
 function renderPlayer(){const tr=TRACKS[P.track];$('#p-title').textContent=tr.t;$('#p-artist').textContent=tr.a;$('#p-count').textContent=`${P.track+1} / 3`;$('#p-cover').style.background=tr.cover;
-  $('#p-play-ic').src=AU.playing?'assets/icons/pause.svg':'assets/icons/play-solo.svg';$('#p-play').setAttribute('aria-label',AU.playing?'Pause':'Play')}
+  $('#p-play-ic').src=AU.playing?'assets/icons/pause-c.svg':'assets/icons/play-solo-c.svg';$('#p-play').setAttribute('aria-label',AU.playing?'Pause':'Play')}
 $('#p-play').onclick=()=>{log(AU.playing?'pause':'play',{track:P.track+1});AU.playing?pauseAudio():playAudio()};
 $('#p-next').onclick=()=>{log('next',{from:P.track+1});loadTrack(P.track+1,AU.playing||AU.wanted)};
 $('#p-prev').onclick=()=>{log('prev',{from:P.track+1});if(AU.el.currentTime>3){AU.el.currentTime=0;return}loadTrack(P.track-1,AU.playing||AU.wanted)};
 $('#p-bar').addEventListener('pointerdown',e=>{if(!AU.el.duration)return;const r=e.currentTarget.getBoundingClientRect();AU.el.currentTime=AU.el.duration*Math.min(1,Math.max(0,(e.clientX-r.left)/r.width))});
-let musicArmed=false;
-function startMusicSoon(){if(musicArmed)return;musicArmed=true;if(AU.unlocked)playAudio()}
-// iOS: audio may start only after a touch
-addEventListener('pointerdown',e=>{if(AU.unlocked)return;AU.unlocked=true;audioInit();if(AU.ctx&&AU.ctx.state!=='running')AU.ctx.resume();if(musicArmed&&!AU.playing&&!e.target.closest('.pctl'))playAudio()},{capture:true});
+// ZL-002 pt 10: no autoplay – music starts only from Play. A later tap (click = real gesture on iOS) revives a
+// context that iOS suspended/interrupted (calls, Siri, the mic), but never starts music by itself.
+addEventListener('click',()=>{if(AU.ctx&&AU.ctx.state!=='running'&&(AU.playing||AU.wanted))audioCtx()},{capture:true});
 
 /* ---------- Volume card ---------- */
-function renderVol(){const H=$('.vgraph').clientHeight-8||217;const h=Math.round(24+P.volume/100*(H-24));$('#vol-fill').style.height=h+'px';$('#vol-num').textContent=Math.round(P.volume);$('#vol').setAttribute('aria-valuenow',Math.round(P.volume));if(AU.g)AU.g.gain.setTargetAtTime(volGain(),AU.ctx.currentTime,.03)}
+function renderVol(){const H=$('.vgraph').clientHeight-8||217;const h=Math.round(24+P.volume/100*(H-24));$('#vol-fill').style.height=h+'px';$('#vol-num').textContent=Math.round(P.volume);$('#vol').setAttribute('aria-valuenow',Math.round(P.volume));if(AU.g)AU.g.gain.setTargetAtTime(volGain(),AU.ctx.currentTime,.03);else AU.el.volume=volGain()}
 (()=>{const g=$('.vgraph');let d=false,v0=0;const set=e=>{const r=g.getBoundingClientRect();const pad=4*SC,min=24*SC;P.volume=Math.round(Math.min(100,Math.max(0,(r.bottom-pad-min-e.clientY+min*.5)/(r.height-2*pad-min)*100)));renderVol()};
   g.addEventListener('pointerdown',e=>{d=true;v0=P.volume;g.setPointerCapture(e.pointerId);set(e)});g.addEventListener('pointermove',e=>{if(d)set(e)});g.addEventListener('pointerup',()=>{d=false;persist();log('volume',{from:v0,to:P.volume})})})();
 
