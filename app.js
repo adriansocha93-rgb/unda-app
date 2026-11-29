@@ -3,7 +3,7 @@
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const QS=new URLSearchParams(location.search);
 const KEY='unda-app';
-const SW_V='unda-v7';
+const SW_V='unda-v8';
 if(QS.has('reset')){try{localStorage.removeItem(KEY);localStorage.removeItem(WAVE_KEY);localStorage.removeItem('unda-a2hs');localStorage.removeItem('unda-log');localStorage.removeItem('unda-tester')}catch(e){}history.replaceState(null,'',location.pathname+(QS.has('debug')?'?debug=1':''));location.reload();return}
 const DEBUG=QS.has('debug');
 
@@ -40,8 +40,9 @@ function budsFit(){ // pt 15d: case pill 12 pt under Buds|Sound, L/R pills 20 pt
   if(stage.classList.contains('flat')){stage.style.setProperty('--bs',1);stage.style.removeProperty('--btop');return}
   requestAnimationFrame(()=>{const sr=stage.getBoundingClientRect(),y=v=>(v-sr.top)/SC;
     const seg=$('#seg').getBoundingClientRect(),pl=$('.player').getBoundingClientRect();if(!pl.height)return;
-    const caseTop=y(seg.bottom)+12,lrBottom=y(pl.top)-20,pillH=30;
-    const bs=Math.max(.5,Math.min(1,(lrBottom-pillH-caseTop)/227));
+    const space=y(pl.top)-y(seg.bottom),pillH=30; // case-pill top → L/R-pill bottom = 227·s + 30 (Figma 227)
+    let bs=1,gap=(space-(227+pillH))/2;if(gap<12){gap=12;bs=Math.max(.5,(space-24-pillH)/227)}
+    const caseTop=y(seg.bottom)+gap;APP.budsGap=+gap.toFixed(1);
     stage.style.setProperty('--bs',bs.toFixed(4));stage.style.setProperty('--btop',caseTop.toFixed(1)+'px');APP.budsScale=+bs.toFixed(4)})}
 function layout(){
   const vw=innerWidth,desk=vw>=600,vv=window.visualViewport?visualViewport.height:0;
@@ -192,7 +193,6 @@ function tasteTap(k){
 function setView(v,instant){
   const old=APP.view;APP.view=v;if(v!=='sound'&&rec){micEnd('view_change');W.viaMic=false;setState('idle')}if(old!==v)log('view',{to:v});
   $('#seg').classList.toggle('snd',v==='sound');$$('#seg button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));
-  $('#wl-open').style.opacity=v==='sound'?1:0;$('#wl-open').style.pointerEvents=v==='sound'?'':'none';
   const a=$('#v-'+old),b=$('#v-'+v);
   if(instant||old===v){$('#v-buds').classList.toggle('off',v!=='buds');$('#v-sound').classList.toggle('off',v!=='sound');if(APP.screen==='s-home')setWave(v==='sound'?'sound':null);return}
   const dir=v==='sound'?1:-1;
@@ -216,7 +216,7 @@ const TRACKS=[
    the context stays suspended; the 5-band EQ is wired in (createMediaElementSource) only once the context is
    actually running. audioSession 'playback' is set at start-up, before any context exists (plays in silent mode). */
 try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(e){}
-const AU={ctx:null,el:new Audio(),src:null,f:[],g:null,pre:null,playing:false,wanted:false};
+const AU={ctx:null,el:new Audio(),src:null,f:[],g:null,pre:null,an:null,buf:null,playing:false,wanted:false};
 AU.el.preload='metadata';AU.el.playsInline=true;AU.el.setAttribute('playsinline','');AU.el.setAttribute('webkit-playsinline','');
 function audioCtx(){ // call only from a user gesture
   try{if(navigator.audioSession&&navigator.audioSession.type!=='playback')navigator.audioSession.type='playback'}catch(e){}
@@ -233,16 +233,29 @@ function audioWire(){ // route <audio> through the EQ once the context runs (nev
     const spec=[['lowshelf',60],['peaking',250],['peaking',1000],['peaking',4000],['highshelf',12000]];
     let n=src;AU.pre=AU.ctx.createGain();n.connect(AU.pre);n=AU.pre;const f=[];
     for(const [type,fq] of spec){const b=AU.ctx.createBiquadFilter();b.type=type;b.frequency.value=fq;if(type==='peaking')b.Q.value=1.1;b.gain.value=0;n.connect(b);n=b;f.push(b)}
+    AU.an=AU.ctx.createAnalyser();AU.an.fftSize=2048;AU.an.smoothingTimeConstant=0;AU.buf=new Uint8Array(AU.an.frequencyBinCount);n.connect(AU.an);n=AU.an; // pt 16
     AU.g=AU.ctx.createGain();AU.g.gain.value=volGain();n.connect(AU.g);AU.g.connect(AU.ctx.destination);
     AU.f=f;AU.src=src;lastDb=[];AU.el.volume=1;log('audio_eq_on',{ctx:AU.ctx.state});
   }catch(e){log('audio_eq_error',{name:e.name,msg:String(e.message||'').slice(0,120)})}
 }
 const volGain=()=>Math.pow(P.volume/100,1.6);
+/* pt 16 – music → wave, 1:1 from Wave Lab musLevel(): bass ~40–170 Hz vs its running average (τ 0.5 s) in units of
+   its typical deviation (τ 1.5 s) → envelope attack 60 ms / release 350 ms → M.lvl. Off (smoothly to 0): paused,
+   React to music off, Motion off, reduced motion, or no EQ/analyser (iOS fallback of pt 13). */
+function musLevel(dt){
+  let target=0;
+  const live=S.react&&!S.motionOff&&!RM&&AU.an&&!AU.el.paused;
+  if(live){AU.an.getByteFrequencyData(AU.buf);const hz=AU.ctx.sampleRate/AU.an.fftSize;const a=Math.max(1,Math.round(40/hz)),b=Math.max(a+1,Math.round(170/hz));let s=0;for(let i=a;i<=b;i++)s+=AU.buf[i];const v=s/(b-a+1)/255;
+    if(!M.avg){M.avg=v;M.dev=.02}
+    M.avg+=(v-M.avg)*(1-Math.exp(-dt/.5));M.dev+=(Math.abs(v-M.avg)-M.dev)*(1-Math.exp(-dt/1.5));
+    target=Math.max(0,Math.min(1,(v-M.avg)/Math.max(.015,M.dev*1.8)))}
+  const tau=target>M.lvl?.06:.35;M.lvl+=(target-M.lvl)*(1-Math.exp(-dt/tau));
+}
 let lastDb=[];
 function audioEq(){if(!AU.src||!AU.f.length)return;const t=AU.ctx.currentTime;let mx=0;
   for(let i=0;i<5;i++){const db=Math.max(-1,Math.min(1,W.eq[i]))*9;mx=Math.max(mx,db);if(Math.abs((lastDb[i]??99)-db)>.05){AU.f[i].gain.setTargetAtTime(db,t,.03);lastDb[i]=db}}
   const pre=Math.pow(10,-Math.max(0,mx)*.5/20);if(Math.abs(AU.pre.gain.value-pre)>.005)AU.pre.gain.setTargetAtTime(pre,t,.05)}
-function loadTrack(i,play){P.track=(i+3)%3;persist();const tr=TRACKS[P.track];AU.el.src=tr.src;renderPlayer();if(play)playAudio()}
+function loadTrack(i,play){M.avg=0;P.track=(i+3)%3;persist();const tr=TRACKS[P.track];AU.el.src=tr.src;renderPlayer();if(play)playAudio()}
 function playAudio(){ // synchronous start (keeps the gesture); result is logged
   AU.wanted=true;audioCtx();
   if(!AU.src)AU.el.volume=volGain(); // without the EQ graph (no effect on iOS, which ignores element volume)
@@ -463,15 +476,18 @@ function wlRender(){for(const k in WLR)S[k]=clampR(k,S[k]);
   if(WLT==='motion'){pane.appendChild(wlBar('speed','Speed'));pane.appendChild(wlBar('organic','Flow'));
     const m=document.createElement('div');m.className='wlmo';m.innerHTML='<div><span class="wll" style="margin:0">Motion off</span><small>Follows your system’s reduced-motion setting.</small></div>';
     const tg=document.createElement('button');tg.type='button';tg.className='tg'+((S.motionOff||RM)?' on':'');tg.setAttribute('aria-label','Motion off');tg.innerHTML='<i></i>';
-    tg.onclick=()=>{S.motionOff=!S.motionOff;save();log('wavelab',{action:'motion_off',value:S.motionOff});wlRender()};m.appendChild(tg);pane.appendChild(m)}
+    tg.onclick=()=>{S.motionOff=!S.motionOff;save();log('wavelab',{action:'motion_off',value:S.motionOff});wlRender()};m.appendChild(tg);
+    const r=document.createElement('div');r.className='wlmo';r.innerHTML='<div><span class="wll" style="margin:0">React to music</span><small>The wave breathes with the beat while music plays.</small></div>';
+    const t2=document.createElement('button');t2.type='button';const mo=S.motionOff||RM;t2.className='tg'+(S.react&&!mo?' on':'')+(mo?' dis':'');t2.setAttribute('aria-label','React to music');t2.setAttribute('aria-pressed',String(!!S.react));t2.innerHTML='<i></i>';
+    t2.onclick=()=>{S.react=!S.react;save();log('react_toggle',{on:S.react});wlRender()};r.appendChild(t2);pane.appendChild(r);pane.appendChild(m)}
   const pre=$('#wlpre');pre.innerHTML='';
   for(const k in PRESETS)pre.appendChild(wlChip(PRESETS[k].name,wlMatch(PRESETS[k]),()=>wlApply(PRESETS[k])));
   $$('#wltabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===WLT));wlSync()}
 function wlSync(){$$('#wlpane .wlbar').forEach(t=>{const k=t.dataset.k,R=WLR[k];const q=(clampR(k,S[k])-R[0])/(R[1]-R[0]);t.firstChild.style.width=`calc(${(q*100).toFixed(1)}% - 4px)`});
   $$('#wlpre .chip').forEach((b,i)=>b.classList.toggle('on',wlMatch(Object.values(PRESETS)[i])));
-  $('#wlrst').disabled=wlMatch(PRESETS.classic)&&!S.motionOff}
+  $('#wlrst').disabled=wlMatch(PRESETS.classic)&&!S.motionOff&&S.react}
 $$('#wltabs button').forEach(b=>b.onclick=()=>{if(WLT===b.dataset.t)return;const p=$('#wlpane');p.style.opacity=0;log('wavelab',{action:'tab',value:b.dataset.t});setTimeout(()=>{WLT=b.dataset.t;wlRender();p.style.opacity=1},120)});
-$('#wlrst').onclick=()=>{S.motionOff=false;wlApply(PRESETS.classic)};
+$('#wlrst').onclick=()=>{S.motionOff=false;if(!S.react){S.react=true;log('react_toggle',{on:true,via:'reset'})}wlApply(PRESETS.classic)};
 
 /* ---------- navigation inside Home ---------- */
 const stack=[];
@@ -543,7 +559,7 @@ if(DEBUG){const d=$('#debug');d.hidden=false;if(innerWidth<600)d.classList.add('
 
 /* ---------- main loop ---------- */
 function loop(ms){
-  NOW=ms/1000;update(NOW);
+  const t1=ms/1000;musLevel(Math.min(.1,Math.max(0,t1-(NOW||t1))));NOW=t1;update(NOW);
   if(wavePos&&WAVE_POS[wavePos]){const h=WAVE_POS[wavePos][1],full=wave.clientHeight||h,off=full-h;const c=fit(wave,393,full);c.clearRect(0,0,393,full);c.save();c.translate(0,off);drawWave(c,393,360,NOW);c.restore()} // pt 15c: drawn where it was, canvas reaches the top edge
   if(APP.screen==='s-home'&&APP.view==='sound'){drawMic(fit($('#mc'),140,140),NOW)}
   if($('#sh-eq').classList.contains('open'))renderBands();
@@ -575,7 +591,7 @@ if(SHOT){$('#debug').hidden=true;$('#a2hs').hidden=true;
     buds, 'buds-manual':()=>{buds();P.volume=100;P.noise.mode='manual';P.noise.level=60;renderVol();renderNoise()}, 'results':()=>{buds();renderResults();push('s-results')}, 'buds-noise':()=>{buds();P.noise.mode='anc';renderNoise();openSheet('sh-noise')}, 'buds-disconnected':()=>{buds();setDisconnected(true)},
     sound, 'sound-result':()=>{sound();ask('more bass')}, 'sound-listening':()=>{sound();W.viaMic=true;setState('listening')},
     'sound-eq':()=>{sound();openSheet('sh-eq')}, 'sound-offline':()=>{sound();setOffline(true)}, 'sound-micblocked':()=>{sound();blocked()},
-    settings:()=>{buds();push('s-settings')}, wavelab:()=>{sound();push('s-wavelab')}};
+    settings:()=>{buds();push('s-settings')}, wavelab:()=>{sound();push('s-wavelab')}, 'wavelab-motion':()=>{sound();push('s-wavelab');setTimeout(()=>$('#wltabs button[data-t=motion]').click(),400)}};
   setTimeout(()=>SH[SHOT]&&SH[SHOT](),50);}
 window.UNDA={APP,P,W,S,AU,show,setView,openSheet,setDisconnected,setOffline,pairStart};
 })();

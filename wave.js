@@ -18,11 +18,13 @@ const GENRE_SENT={unda:'Pure Unda. Balanced, open, ready to shape.',electronic:'
 const GENRE_ORDER=['unda','rock','jazz','hiphop','classical','electronic','pop','chill'];
 const BANDS=['60','250','1k','4k','12k'];
 const CEN=[.1,.3,.5,.7,.9];
-const DEF={mode:'across',lines:46,points:190,amp:.81,eqAmt:1.13,organic:.34,speed:.81,persp:.31,horizon:0,camH:.72,spread:1.91,width:1.6,glow:.97,occlude:true,palette:'unda',depth:.93,colour:'auto',motionOff:false};
+const DEF={mode:'across',lines:46,points:190,amp:.81,eqAmt:1.13,organic:.34,speed:.81,persp:.31,horizon:0,camH:.72,spread:1.91,width:1.6,glow:.97,occlude:true,palette:'unda',depth:.93,colour:'auto',motionOff:false,react:true,reactAmt:.2};
 const WAVE_KEY='unda-app-wave';
 function waveLoad(){try{const s=JSON.parse(localStorage.getItem(WAVE_KEY)||'{}');return Object.assign({},DEF,s)}catch(e){return Object.assign({},DEF)}}
 function save(){try{localStorage.setItem(WAVE_KEY,JSON.stringify(S))}catch(e){}}
 let S=waveLoad();
+/* music → wave (React to music) – 1:1 from Wave Lab: M.lvl 0..1 is set by musLevel() in app.js */
+const M={lvl:0,avg:0,dev:0};
 const RM=!!(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches);
 
 const W={state:'idle',st:0,eq:[0,0,0,0,0],from:[0,0,0,0,0],to:[0,0,0,0,0],hist:[],voice:0,think:0,sentence:'Here’s your sound. Tell me how it should feel.',prevPal:null,palT:-10,mic:null,timer:null};
@@ -53,6 +55,7 @@ function H(x,z,t){
   let y=eqAt(x)*S.eqAmt*env;
   y+=S.organic*(.5*Math.sin(x*6.3+t*.6*sp+z*3.1)+.33*Math.sin(x*13.7-t*.9*sp+z*6.7)+.25*Math.sin(z*8.3+t*.45*sp+x*2))*env;
   y*=breath;
+  if(M.lvl>.001)y*=1+(S.reactAmt??.2)*M.lvl*(1.25-.5*x);
   if(W.voice>.01)y+=W.voice*.6*Math.sin(x*22-t*9)*Math.exp(-z*2.2);
   if(W.think>.01){const dx=x-.5,dz=(z-.35)*1.4,r=Math.sqrt(dx*dx+dz*dz);y+=W.think*.45*Math.sin(r*30-t*7)*Math.exp(-r*2.2)}
   return y*edge*S.amp;
