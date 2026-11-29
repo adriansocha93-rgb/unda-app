@@ -3,7 +3,7 @@
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const QS=new URLSearchParams(location.search);
 const KEY='unda-app';
-const SW_V='unda-v8';
+const SW_V='unda-v9';
 if(QS.has('reset')){try{localStorage.removeItem(KEY);localStorage.removeItem(WAVE_KEY);localStorage.removeItem('unda-a2hs');localStorage.removeItem('unda-log');localStorage.removeItem('unda-tester')}catch(e){}history.replaceState(null,'',location.pathname+(QS.has('debug')?'?debug=1':''));location.reload();return}
 const DEBUG=QS.has('debug');
 
@@ -55,7 +55,7 @@ function layout(){
   else{SC=vw/393;stage.style.height=(vh/SC)+'px';fr.style.height=vh+'px';document.documentElement.style.minHeight=vh+'px';document.body.style.minHeight=vh+'px'} // pt 9: always full width
   stage.style.transform=`scale(${SC})`;stage.style.setProperty('--sc',SC);stage.style.setProperty('--H',stage.style.height);
   stage.classList.toggle('flat',desk||fig);
-  placeWave();budsFit();
+  placeWave();budsFit();volTitle();
   if(layoutLogged<2&&typeof log==='function'){const [t,b]=safe();log('layout',{standalone:STANDALONE,innerHeight,clientHeight:document.documentElement.clientHeight,screenHeight:screen.height,screenWidth:screen.width,visualViewport:vv,safeTop:t,safeBottom:b,stageHeightPx:vh,stageHeightDesign:+(vh/SC).toFixed(1),scale:+SC.toFixed(4)});layoutLogged++}
 }
 addEventListener('resize',layout);addEventListener('orientationchange',()=>setTimeout(layout,250));addEventListener('load',layout);
@@ -239,23 +239,28 @@ function audioWire(){ // route <audio> through the EQ once the context runs (nev
   }catch(e){log('audio_eq_error',{name:e.name,msg:String(e.message||'').slice(0,120)})}
 }
 const volGain=()=>Math.pow(P.volume/100,1.6);
-/* pt 16 – music → wave, 1:1 from Wave Lab musLevel(): bass ~40–170 Hz vs its running average (τ 0.5 s) in units of
-   its typical deviation (τ 1.5 s) → envelope attack 60 ms / release 350 ms → M.lvl. Off (smoothly to 0): paused,
-   React to music off, Motion off, reduced motion, or no EQ/analyser (iOS fallback of pt 13). */
+/* pt 21 – music mode, 1:1 from Wave Lab musLevel() (spectrum history + M.mix). Source: the app's <audio> through the
+   EQ and the analyser. Off (M.mix smoothly → 0): paused, React to music off, Motion off, reduced motion, no EQ graph. */
 function musLevel(dt){
-  let target=0;
   const live=S.react&&!S.motionOff&&!RM&&AU.an&&!AU.el.paused;
-  if(live){AU.an.getByteFrequencyData(AU.buf);const hz=AU.ctx.sampleRate/AU.an.fftSize;const a=Math.max(1,Math.round(40/hz)),b=Math.max(a+1,Math.round(170/hz));let s=0;for(let i=a;i<=b;i++)s+=AU.buf[i];const v=s/(b-a+1)/255;
-    if(!M.avg){M.avg=v;M.dev=.02}
-    M.avg+=(v-M.avg)*(1-Math.exp(-dt/.5));M.dev+=(Math.abs(v-M.avg)-M.dev)*(1-Math.exp(-dt/1.5));
-    target=Math.max(0,Math.min(1,(v-M.avg)/Math.max(.015,M.dev*1.8)))}
-  const tau=target>M.lvl?.06:.35;M.lvl+=(target-M.lvl)*(1-Math.exp(-dt/tau));
+  if(live){AU.an.getByteFrequencyData(AU.buf);const hz=AU.ctx.sampleRate/AU.an.fftSize,n=AU.buf.length;let mx=0;const raw=new Float32Array(SB);
+    for(let i=0;i<SB;i++){const f0=40*Math.pow(300,i/SB),f1=40*Math.pow(300,(i+1)/SB);const a=Math.max(1,Math.floor(f0/hz)),b=Math.min(n-1,Math.max(a,Math.ceil(f1/hz)));let v=0;for(let k=a;k<=b;k++)v=Math.max(v,AU.buf[k]);v/=255;
+      SPEC.avg[i]+=(v-SPEC.avg[i])*(1-Math.exp(-dt/1.5));raw[i]=Math.max(0,v-SPEC.avg[i]*.82);if(raw[i]>mx)mx=raw[i]}
+    SPEC.peak=Math.max(mx,SPEC.peak-dt*.05,.06);
+    const sm=new Float32Array(SB);for(let i=0;i<SB;i++){let w=0,acc=0;for(let k=-4;k<=4;k++){const j=Math.max(0,Math.min(SB-1,i+k)),g=Math.exp(-k*k/8);acc+=raw[j]*g;w+=g}sm[i]=acc/w}
+    for(let i=0;i<SB;i++){const v=sm[i]/SPEC.peak*1.6;const t=Math.min(1.2,v);
+      SPEC.cur[i]+=(t-SPEC.cur[i])*(1-Math.exp(-dt/(t>SPEC.cur[i]?.04:.18)))}}
+  else for(let i=0;i<SB;i++)SPEC.cur[i]*=Math.exp(-dt/.25);
+  const HL=Math.max(8,Math.round(SPEC_MEM*30));SPEC.acc+=dt;
+  while(SPEC.acc>=1/30){SPEC.acc-=1/30;SPEC.hist.unshift(SPEC.cur.slice());}
+  if(SPEC.hist.length>HL)SPEC.hist.length=HL;
+  const target=live?1:0;M.mix+=(target-M.mix)*(1-Math.exp(-dt/.6));
 }
 let lastDb=[];
 function audioEq(){if(!AU.src||!AU.f.length)return;const t=AU.ctx.currentTime;let mx=0;
   for(let i=0;i<5;i++){const db=Math.max(-1,Math.min(1,W.eq[i]))*9;mx=Math.max(mx,db);if(Math.abs((lastDb[i]??99)-db)>.05){AU.f[i].gain.setTargetAtTime(db,t,.03);lastDb[i]=db}}
   const pre=Math.pow(10,-Math.max(0,mx)*.5/20);if(Math.abs(AU.pre.gain.value-pre)>.005)AU.pre.gain.setTargetAtTime(pre,t,.05)}
-function loadTrack(i,play){M.avg=0;P.track=(i+3)%3;persist();const tr=TRACKS[P.track];AU.el.src=tr.src;renderPlayer();if(play)playAudio()}
+function loadTrack(i,play){SPEC.avg.fill(0);P.track=(i+3)%3;persist();const tr=TRACKS[P.track];AU.el.src=tr.src;renderPlayer();if(play)playAudio()}
 function playAudio(){ // synchronous start (keeps the gesture); result is logged
   AU.wanted=true;audioCtx();
   if(!AU.src)AU.el.volume=volGain(); // without the EQ graph (no effect on iOS, which ignores element volume)
@@ -280,9 +285,13 @@ $('#p-bar').addEventListener('pointerdown',e=>{if(!AU.el.duration)return;const r
 addEventListener('click',()=>{if(AU.ctx&&AU.ctx.state!=='running'&&(AU.playing||AU.wanted))audioCtx()},{capture:true});
 
 /* ---------- Volume card ---------- */
-function renderVol(){const H=$('.vgraph').clientHeight-8||217;const h=Math.round(24+P.volume/100*(H-24));$('#vol-fill').style.height=h+'px';$('#vol-num').textContent=Math.round(P.volume);$('#vol').setAttribute('aria-valuenow',Math.round(P.volume));if(AU.g)AU.g.gain.setTargetAtTime(volGain(),AU.ctx.currentTime,.03);else AU.el.volume=volGain()}
+function renderVol(){const H=$('.vgraph').clientHeight-8||217;const h=Math.round(24+P.volume/100*(H-24));$('#vol-fill').style.height=h+'px';volTitle();$('#vol-num').textContent=Math.round(P.volume);$('#vol').setAttribute('aria-valuenow',Math.round(P.volume));if(AU.g)AU.g.gain.setTargetAtTime(volGain(),AU.ctx.currentTime,.03);else AU.el.volume=volGain()}
 (()=>{const g=$('.vgraph');let d=false,v0=0;const set=e=>{const r=g.getBoundingClientRect();const pad=4*SC,min=24*SC;P.volume=Math.round(Math.min(100,Math.max(0,(r.bottom-pad-min-e.clientY+min*.5)/(r.height-2*pad-min)*100)));renderVol()};
   g.addEventListener('pointerdown',e=>{d=true;v0=P.volume;g.setPointerCapture(e.pointerId);set(e)});g.addEventListener('pointermove',e=>{if(d)set(e)});g.addEventListener('pointerup',()=>{d=false;persist();log('volume',{from:v0,to:P.volume})})})();
+
+function volTitle(){ // pt 25: title turns --primary when the fill covers ≥ 90 % of the text height (layout box of the text)
+  const t=$('#vol .ctitle'),f=$('#vol-fill');const tr=t.getBoundingClientRect(),fr=f.getBoundingClientRect();if(!tr.height)return;
+  const cov=Math.max(0,Math.min(tr.bottom,fr.bottom)-Math.max(tr.top,fr.top))/tr.height;$('#vol').classList.toggle('on-fill',cov>=.9)}
 
 /* ---------- Noise control (card dial + sheet) ----------
    Modes: adaptive (Auto) · anc · transparency · off · manual. Dragging the dial (card) or the level bar (sheet) = Manual. */
@@ -477,7 +486,7 @@ function wlRender(){for(const k in WLR)S[k]=clampR(k,S[k]);
     const m=document.createElement('div');m.className='wlmo';m.innerHTML='<div><span class="wll" style="margin:0">Motion off</span><small>Follows your system’s reduced-motion setting.</small></div>';
     const tg=document.createElement('button');tg.type='button';tg.className='tg'+((S.motionOff||RM)?' on':'');tg.setAttribute('aria-label','Motion off');tg.innerHTML='<i></i>';
     tg.onclick=()=>{S.motionOff=!S.motionOff;save();log('wavelab',{action:'motion_off',value:S.motionOff});wlRender()};m.appendChild(tg);
-    const r=document.createElement('div');r.className='wlmo';r.innerHTML='<div><span class="wll" style="margin:0">React to music</span><small>The wave breathes with the beat while music plays.</small></div>';
+    const r=document.createElement('div');r.className='wlmo';r.innerHTML='<div><span class="wll" style="margin:0">React to music</span><small>Your wave moves only to your music.</small></div>';
     const t2=document.createElement('button');t2.type='button';const mo=S.motionOff||RM;t2.className='tg'+(S.react&&!mo?' on':'')+(mo?' dis':'');t2.setAttribute('aria-label','React to music');t2.setAttribute('aria-pressed',String(!!S.react));t2.innerHTML='<i></i>';
     t2.onclick=()=>{S.react=!S.react;save();log('react_toggle',{on:S.react});wlRender()};r.appendChild(t2);pane.appendChild(r);pane.appendChild(m)}
   const pre=$('#wlpre');pre.innerHTML='';
@@ -591,7 +600,7 @@ if(SHOT){$('#debug').hidden=true;$('#a2hs').hidden=true;
     buds, 'buds-manual':()=>{buds();P.volume=100;P.noise.mode='manual';P.noise.level=60;renderVol();renderNoise()}, 'results':()=>{buds();renderResults();push('s-results')}, 'buds-noise':()=>{buds();P.noise.mode='anc';renderNoise();openSheet('sh-noise')}, 'buds-disconnected':()=>{buds();setDisconnected(true)},
     sound, 'sound-result':()=>{sound();ask('more bass')}, 'sound-listening':()=>{sound();W.viaMic=true;setState('listening')},
     'sound-eq':()=>{sound();openSheet('sh-eq')}, 'sound-offline':()=>{sound();setOffline(true)}, 'sound-micblocked':()=>{sound();blocked()},
-    settings:()=>{buds();push('s-settings')}, wavelab:()=>{sound();push('s-wavelab')}, 'wavelab-motion':()=>{sound();push('s-wavelab');setTimeout(()=>$('#wltabs button[data-t=motion]').click(),400)}};
+    settings:()=>{buds();push('s-settings')}, wavelab:()=>{sound();push('s-wavelab')}, 'wavelab-motion':()=>{sound();push('s-wavelab');setTimeout(()=>$('#wltabs button[data-t=motion]').click(),400)}, 'wavelab-light':()=>{sound();push('s-wavelab');setTimeout(()=>{$('#wltabs button[data-t=light]').click();setTimeout(()=>{const b=$$('#wlpane .sw')[2];b&&b.click()},300)},400)}, 'buds-vol90':()=>{buds();P.volume=90;renderVol()}, 'buds-vol80':()=>{buds();P.volume=80;renderVol()}};
   setTimeout(()=>SH[SHOT]&&SH[SHOT](),50);}
 window.UNDA={APP,P,W,S,AU,show,setView,openSheet,setDisconnected,setOffline,pairStart};
 })();

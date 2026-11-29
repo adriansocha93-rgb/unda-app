@@ -18,13 +18,26 @@ const GENRE_SENT={unda:'Pure Unda. Balanced, open, ready to shape.',electronic:'
 const GENRE_ORDER=['unda','rock','jazz','hiphop','classical','electronic','pop','chill'];
 const BANDS=['60','250','1k','4k','12k'];
 const CEN=[.1,.3,.5,.7,.9];
-const DEF={mode:'across',lines:46,points:190,amp:.81,eqAmt:1.13,organic:.34,speed:.81,persp:.31,horizon:0,camH:.72,spread:1.91,width:1.6,glow:.97,occlude:true,palette:'unda',depth:.93,colour:'auto',motionOff:false,react:true,reactAmt:.2};
+const DEF={mode:'across',lines:46,points:190,amp:.81,eqAmt:1.13,organic:.34,speed:.81,persp:.31,horizon:0,camH:.72,spread:1.91,width:1.6,glow:.97,occlude:true,palette:'unda',depth:.93,colour:'auto',motionOff:false,react:true};
 const WAVE_KEY='unda-app-wave';
 function waveLoad(){try{const s=JSON.parse(localStorage.getItem(WAVE_KEY)||'{}');return Object.assign({},DEF,s)}catch(e){return Object.assign({},DEF)}}
 function save(){try{localStorage.setItem(WAVE_KEY,JSON.stringify(S))}catch(e){}}
 let S=waveLoad();
-/* music → wave (React to music) – 1:1 from Wave Lab: M.lvl 0..1 is set by musLevel() in app.js */
-const M={lvl:0,avg:0,dev:0};
+/* music → wave (React to music) – pt 21, 1:1 from Wave Lab (29.11, 23:56).
+   Two separate waves. React to music OFF (or paused): the natural wave (organic + breath).
+   ON + music playing: the music wave – frozen natural shape (EQ + organic without time) + live spectrum history,
+   no natural motion. Blend M.mix (τ 0.6 s). Constants fixed in the app (reactAmt 1, memory 1.6 s), no sliders. */
+const M={mix:0};
+const REACT_AMT=1,SPEC_MEM=1.6;
+/* ---- music mode: live spectrum history ----
+   48 log bands 40 Hz–12 kHz (x: left = bass). Each band: level above its own ~1.5 s average, normalised to the peak
+   (decay 0.05/s), Gaussian smoothing across bands (±4), envelope attack 40 ms / release 180 ms.
+   History: a new row every 1/30 s, front line = now, back lines = the past (SPEC_MEM s). Filled by musLevel() in app.js. */
+const SB=48,SPEC={hist:[],avg:new Float32Array(SB),cur:new Float32Array(SB),peak:.15,acc:0};
+const ZERO=new Float32Array(SB);
+function specAt(x,z){const H=SPEC.hist;if(!H.length)return 0;const a=z*(H.length-1),i=Math.floor(a),f=a-i;const r0=H[i]||ZERO,r1=H[i+1]||r0;
+  const b=Math.max(0,Math.min(SB-1.001,x*(SB-1))),j=Math.floor(b),g=b-j;
+  const v0=r0[j]+(r0[j+1]-r0[j])*g,v1=r1[j]+(r1[j+1]-r1[j])*g;return v0+(v1-v0)*f}
 const RM=!!(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches);
 
 const W={state:'idle',st:0,eq:[0,0,0,0,0],from:[0,0,0,0,0],to:[0,0,0,0,0],hist:[],voice:0,think:0,sentence:'Here’s your sound. Tell me how it should feel.',prevPal:null,palT:-10,mic:null,timer:null};
@@ -51,11 +64,17 @@ function H(x,z,t){
   const sp=(S.motionOff||RM)?0:S.speed;
   const edge=Math.pow(Math.sin(Math.PI*x),.8);
   const env=.55+.45*Math.sin(Math.PI*(.15+z*.85));
-  const breath=1+.12*Math.sin(t*1.3*sp);
-  let y=eqAt(x)*S.eqAmt*env;
-  y+=S.organic*(.5*Math.sin(x*6.3+t*.6*sp+z*3.1)+.33*Math.sin(x*13.7-t*.9*sp+z*6.7)+.25*Math.sin(z*8.3+t*.45*sp+x*2))*env;
-  y*=breath;
-  if(M.lvl>.001)y*=1+(S.reactAmt??.2)*M.lvl*(1.25-.5*x);
+  const mw=M.mix||0;
+  let y=0;
+  if(mw<.999){ // natural wave (as before)
+    const breath=1+.12*Math.sin(t*1.3*sp);
+    let n=eqAt(x)*S.eqAmt*env;
+    n+=S.organic*(.5*Math.sin(x*6.3+t*.6*sp+z*3.1)+.33*Math.sin(x*13.7-t*.9*sp+z*6.7)+.25*Math.sin(z*8.3+t*.45*sp+x*2))*env;
+    y+=n*breath*(1-mw)}
+  if(mw>.001){ // music wave: EQ shape (frozen natural shape, no time) + music spectrum over time
+    const base=(eqAt(x)*S.eqAmt+S.organic*(.5*Math.sin(x*6.3+z*3.1)+.33*Math.sin(x*13.7+z*6.7)+.25*Math.sin(z*8.3+x*2)))*env;
+    const m=base+.85*Math.tanh(1.5*specAt(x,z))*REACT_AMT*(1-.25*z);
+    y+=m*mw}
   if(W.voice>.01)y+=W.voice*.6*Math.sin(x*22-t*9)*Math.exp(-z*2.2);
   if(W.think>.01){const dx=x-.5,dz=(z-.35)*1.4,r=Math.sqrt(dx*dx+dz*dz);y+=W.think*.45*Math.sin(r*30-t*7)*Math.exp(-r*2.2)}
   return y*edge*S.amp;
