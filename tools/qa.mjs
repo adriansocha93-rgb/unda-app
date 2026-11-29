@@ -2,7 +2,7 @@
 // Usage (server running on 8742): node tools/qa.mjs <outDir>
 import {spawn} from 'node:child_process';import fs from 'node:fs';import os from 'node:os';import path from 'node:path';
 const OUT=path.resolve(process.argv[2]||'qa-out');fs.mkdirSync(OUT,{recursive:true});
-const BASE='http://127.0.0.1:8742/';
+const BASE=process.env.BASE||'http://127.0.0.1:8742/';
 const CHROME='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const prof=fs.mkdtempSync(path.join(os.tmpdir(),'unda-qa-'));
 const ch=spawn(CHROME,['--headless=new','--remote-debugging-port=9333','--user-data-dir='+prof,'--no-first-run','--hide-scrollbars','--autoplay-policy=no-user-gesture-required','about:blank'],{stdio:'ignore'});
