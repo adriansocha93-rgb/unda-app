@@ -18,11 +18,11 @@ input{-webkit-user-select:text;user-select:text}
 
 /* ---------- stage ---------- */
 #frame{position:fixed;top:0;left:0;right:0;height:100%;height:100lvh;display:flex;align-items:flex-start;justify-content:center;overflow:hidden}
-#stage{--sc:1;--sat:calc(max(env(safe-area-inset-top),12px) / var(--sc));--sab:calc(env(safe-area-inset-bottom) / var(--sc));--dy:calc(var(--sat) + 11px - 55px);--db:calc(var(--sab) + 8px - 34px);--H:852px;/* pt 15b: Buds render – gap L/R pills → player card as in Figma (20); shift up first (max 23), then shrink the render only */--bshift:max(0px,calc(852px - var(--H) + var(--db) + var(--dy)));--bup:min(var(--bshift),23px);--bsq:max(0px,calc(var(--bshift) - 23px));--deficit:max(0px,calc(763px - 16px - (var(--H) - var(--sat) - var(--sab) - 19px)));position:relative;width:393px;height:852px;flex:none;transform-origin:50% 0;overflow:hidden;overflow:clip;background:var(--bg)}
+#stage{--sc:1;--sat:calc(max(env(safe-area-inset-top),12px) / var(--sc));--sab:calc(env(safe-area-inset-bottom) / var(--sc));--dy:calc(var(--sat) + 11px - 55px);--db:calc(var(--sab) + 8px - 34px);--H:852px;/* pt 15d: Buds – --bs = render scale, --btop = case-pill top; set by JS (12 pt under Buds|Sound, L/R pills 20 pt above the player card) */--bs:1;--btop:calc(var(--dy) + 176px);--deficit:max(0px,calc(763px - 16px - (var(--H) - var(--sat) - var(--sab) - 19px)));position:relative;width:393px;height:852px;flex:none;transform-origin:50% 0;overflow:hidden;overflow:clip;background:var(--bg)}
 .screen{overflow:hidden;overflow:clip}
 body.desk{background:radial-gradient(ellipse at 50% 40%,#1a1210 0%,#0b0300 70%)}
 body.desk #frame{align-items:center}
-#stage.flat{--dy:0px;--db:0px;--sab:30px;--deficit:0px;--bshift:0px}
+#stage.flat{--dy:0px;--db:0px;--sab:30px;--deficit:0px}
 body.desk #stage{transform-origin:50% 50%;border-radius:52px;box-shadow:0 0 0 9px #1c1a19,0 0 0 10px #2a2725,0 40px 100px rgba(0,0,0,.7)}
 
 /* ---------- type ---------- */
@@ -40,7 +40,7 @@ body.desk #stage{transform-origin:50% 50%;border-radius:52px;box-shadow:0 0 0 9p
 .screen{position:absolute;inset:0;visibility:hidden;opacity:0;pointer-events:none}
 .screen.on{visibility:visible;opacity:1;pointer-events:auto}
 .top,.bottom{position:absolute}
-#wave{position:absolute;left:0;top:calc(var(--dy) + var(--wt,0px));width:393px;pointer-events:none;-webkit-mask-image:linear-gradient(180deg,transparent 0,#000 18px,#000 calc(100% - 18px),transparent);mask-image:linear-gradient(180deg,transparent 0,#000 18px,#000 calc(100% - 18px),transparent);transition:opacity .3s var(--out)}
+#wave{position:absolute;left:0;top:0;height:calc(var(--dy) + var(--wt,0px) + var(--wh,252px));width:393px;pointer-events:none;-webkit-mask-image:linear-gradient(180deg,#000 calc(100% - 18px),transparent);mask-image:linear-gradient(180deg,#000 calc(100% - 18px),transparent);transition:opacity .3s var(--out)}
 
 /* glass (Figma Glass effect → frosted glass) */
 .spill,.chip,.ask,.pill{-webkit-backdrop-filter:blur(24px);backdrop-filter:blur(24px)}
@@ -120,17 +120,17 @@ body.desk #stage{transform-origin:50% 50%;border-radius:52px;box-shadow:0 0 0 9p
 .view.off{opacity:0;pointer-events:none;visibility:hidden}
 
 /* ---------- Buds view ---------- */
-.buds-art{left:0;top:calc(var(--dy) + 176px - var(--bup));width:393px;height:260px}
+.buds-art{left:0;top:var(--btop);width:393px;height:260px}
 .bpill{position:absolute;display:flex;align-items:center;gap:6px;padding:4px 12px;border-radius:999px;box-shadow:inset 0 0 0 1px rgba(255,255,255,.08);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);font:400 14px/22px var(--hk);color:var(--ink2);white-space:nowrap;transition:opacity .3s}
 .bpill b{font-weight:500}
-.case-pill{left:141px;top:var(--bup);z-index:1; /* Adrian 29.11: only the case pill goes back down to its Figma position (27 pt under Buds | Sound) */background:var(--card)}
+.case-pill{left:141px;top:0;z-index:1;transform:translateX(calc((196.5px - 202.1px) * (var(--bs) - 1))); /* Adrian 29.11: only the case pill goes back down to its Figma position (27 pt under Buds | Sound) */background:var(--card)}
 .case-pill img:first-child{width:24px;height:17px;object-fit:contain}
 .case-pill img:last-child{width:24px;height:24px}
-.lr{top:calc(227px - var(--bsq))}
-.lr.l{left:33px;background:rgba(26,24,23,.08)}.lr.r{left:292px;background:rgba(26,24,23,.12)}
-.buds-img{position:absolute;left:7.6px;top:20.8px;width:389px;height:250px;transform-origin:50% 0;transform:scale(calc(1 - var(--bsq) / 250px));pointer-events:none;transition:opacity .35s}
-.buds-case{position:absolute;left:44px;top:-6px;width:306px;height:197px;transform-origin:50% 0;transform:scale(calc(1 - var(--bsq) / 250px));opacity:0;pointer-events:none;transition:opacity .35s}
-.disc{left:0;width:393px;top:calc(196px - var(--bsq));display:flex;flex-direction:column;align-items:center;gap:12px;opacity:0;transition:opacity .3s;pointer-events:none}
+.lr{top:calc(227px * var(--bs))}
+.lr.l{transform:translateX(calc((67px - 202.1px) * (var(--bs) - 1)));left:33px;background:rgba(26,24,23,.08)}.lr.r{transform:translateX(calc((325px - 202.1px) * (var(--bs) - 1)));left:292px;background:rgba(26,24,23,.12)}
+.buds-img{position:absolute;left:7.6px;top:calc(20.8px * var(--bs));width:389px;height:250px;transform-origin:50% 0;transform:scale(var(--bs));pointer-events:none;transition:opacity .35s}
+.buds-case{position:absolute;left:44px;top:calc(-6px * var(--bs));width:306px;height:197px;transform-origin:50% 0;transform:scale(var(--bs));opacity:0;pointer-events:none;transition:opacity .35s}
+.disc{left:0;width:393px;top:calc(196px * var(--bs));display:flex;flex-direction:column;align-items:center;gap:12px;opacity:0;transition:opacity .3s;pointer-events:none}
 #s-home.disc-on .buds-img,#s-home.disc-on .bpill{opacity:0}
 #s-home.disc-on .buds-case,#s-home.disc-on .disc{opacity:1}
 #s-home.disc-on .cards{opacity:.35;pointer-events:none}

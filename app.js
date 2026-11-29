@@ -3,7 +3,7 @@
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const QS=new URLSearchParams(location.search);
 const KEY='unda-app';
-const SW_V='unda-v6';
+const SW_V='unda-v7';
 if(QS.has('reset')){try{localStorage.removeItem(KEY);localStorage.removeItem(WAVE_KEY);localStorage.removeItem('unda-a2hs');localStorage.removeItem('unda-log');localStorage.removeItem('unda-tester')}catch(e){}history.replaceState(null,'',location.pathname+(QS.has('debug')?'?debug=1':''));location.reload();return}
 const DEBUG=QS.has('debug');
 
@@ -36,6 +36,13 @@ let SC=1;
    (max of every source incl. screen.height in portrait) and #frame is sized from JS, so nothing clips the stage. */
 function screenH(){const sw=screen.width||0,sh=screen.height||0;const portrait=innerHeight>=innerWidth;return portrait?Math.max(sw,sh):Math.min(sw,sh)}
 let layoutLogged=0;
+function budsFit(){ // pt 15d: case pill 12 pt under Buds|Sound, L/R pills 20 pt above the player card; render scale from the space between
+  if(stage.classList.contains('flat')){stage.style.setProperty('--bs',1);stage.style.removeProperty('--btop');return}
+  requestAnimationFrame(()=>{const sr=stage.getBoundingClientRect(),y=v=>(v-sr.top)/SC;
+    const seg=$('#seg').getBoundingClientRect(),pl=$('.player').getBoundingClientRect();if(!pl.height)return;
+    const caseTop=y(seg.bottom)+12,lrBottom=y(pl.top)-20,pillH=30;
+    const bs=Math.max(.5,Math.min(1,(lrBottom-pillH-caseTop)/227));
+    stage.style.setProperty('--bs',bs.toFixed(4));stage.style.setProperty('--btop',caseTop.toFixed(1)+'px');APP.budsScale=+bs.toFixed(4)})}
 function layout(){
   const vw=innerWidth,desk=vw>=600,vv=window.visualViewport?visualViewport.height:0;
   const vhBase=Math.max(innerHeight,document.documentElement.clientHeight);
@@ -47,11 +54,12 @@ function layout(){
   else{SC=vw/393;stage.style.height=(vh/SC)+'px';fr.style.height=vh+'px';document.documentElement.style.minHeight=vh+'px';document.body.style.minHeight=vh+'px'} // pt 9: always full width
   stage.style.transform=`scale(${SC})`;stage.style.setProperty('--sc',SC);stage.style.setProperty('--H',stage.style.height);
   stage.classList.toggle('flat',desk||fig);
-  placeWave();
+  placeWave();budsFit();
   if(layoutLogged<2&&typeof log==='function'){const [t,b]=safe();log('layout',{standalone:STANDALONE,innerHeight,clientHeight:document.documentElement.clientHeight,screenHeight:screen.height,screenWidth:screen.width,visualViewport:vv,safeTop:t,safeBottom:b,stageHeightPx:vh,stageHeightDesign:+(vh/SC).toFixed(1),scale:+SC.toFixed(4)});layoutLogged++}
 }
 addEventListener('resize',layout);addEventListener('orientationchange',()=>setTimeout(layout,250));addEventListener('load',layout);
 if(window.visualViewport)visualViewport.addEventListener('resize',layout);
+if(document.fonts&&document.fonts.ready)document.fonts.ready.then(()=>layout());
 setTimeout(layout,300);setTimeout(()=>{layoutLogged=1;layout()},1200);document.addEventListener('visibilitychange',()=>{if(!document.hidden)layout()});
 
 /* ---------- wave canvas (one, shared) ---------- */
@@ -59,7 +67,7 @@ const wave=$('#wave');
 const WAVE_POS={welcome:[330,300],taste:[120,229],sound:[162,252],wavelab:[148,229]};
 let wavePos=null;
 function placeWave(){const p=WAVE_POS[wavePos];if(!p){wave.style.opacity=0;return}
-  wave.style.setProperty('--wt',p[0]+'px');wave.style.height=p[1]+'px';wave.style.opacity=''}
+  wave.style.setProperty('--wt',p[0]+'px');wave.style.setProperty('--wh',p[1]+'px');wave.style.opacity=''}
 function setWave(k){wavePos=k;placeWave()}
 function fit(cv,w,h){const d=Math.min(2,(window.devicePixelRatio||1)*SC);if(cv.width!==Math.round(w*d)||cv.height!==Math.round(h*d)){cv.width=Math.round(w*d);cv.height=Math.round(h*d)}const c=cv.getContext('2d');c.setTransform(d,0,0,d,0,0);return c}
 
@@ -536,7 +544,7 @@ if(DEBUG){const d=$('#debug');d.hidden=false;if(innerWidth<600)d.classList.add('
 /* ---------- main loop ---------- */
 function loop(ms){
   NOW=ms/1000;update(NOW);
-  if(wavePos&&WAVE_POS[wavePos]){const h=WAVE_POS[wavePos][1];const c=fit(wave,393,h);drawWave(c,393,360,NOW)}
+  if(wavePos&&WAVE_POS[wavePos]){const h=WAVE_POS[wavePos][1],full=wave.clientHeight||h,off=full-h;const c=fit(wave,393,full);c.clearRect(0,0,393,full);c.save();c.translate(0,off);drawWave(c,393,360,NOW);c.restore()} // pt 15c: drawn where it was, canvas reaches the top edge
   if(APP.screen==='s-home'&&APP.view==='sound'){drawMic(fit($('#mc'),140,140),NOW)}
   if($('#sh-eq').classList.contains('open'))renderBands();
   audioEq();
