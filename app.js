@@ -3,7 +3,8 @@
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const QS=new URLSearchParams(location.search);
 const KEY='unda-app';
-if(QS.has('reset')){try{localStorage.removeItem(KEY);localStorage.removeItem(WAVE_KEY);localStorage.removeItem('unda-a2hs')}catch(e){}history.replaceState(null,'',location.pathname+(QS.has('debug')?'?debug=1':''));location.reload();return}
+const SW_V='unda-v2';
+if(QS.has('reset')){try{localStorage.removeItem(KEY);localStorage.removeItem(WAVE_KEY);localStorage.removeItem('unda-a2hs');localStorage.removeItem('unda-log');localStorage.removeItem('unda-tester')}catch(e){}history.replaceState(null,'',location.pathname+(QS.has('debug')?'?debug=1':''));location.reload();return}
 const DEBUG=QS.has('debug');
 
 /* ---------- persisted app state ---------- */
@@ -12,30 +13,45 @@ function persist(){P.eq=W.eq.map(v=>+v.toFixed(3));try{localStorage.setItem(KEY,
 if(P.eq&&P.eq.length===5)W.eq=P.eq.slice();
 const APP={screen:null,view:'buds',disconnected:false,offline:false,micBlocked:false};
 
+/* ---------- event log (always on, anonymous, localStorage; ZL-002 pt 13b) ---------- */
+const LOGK='unda-log',SID=Date.now().toString(36);let LOGA=[];try{LOGA=JSON.parse(localStorage.getItem(LOGK)||'[]')}catch(e){LOGA=[]}
+function logFlush(){try{localStorage.setItem(LOGK,JSON.stringify(LOGA))}catch(e){}}
+function log(e,d){LOGA.push(Object.assign({t:Date.now(),s:SID,e},d||{}));if(LOGA.length>5000)LOGA.splice(0,LOGA.length-5000);clearTimeout(log.t);log.t=setTimeout(logFlush,400)}
+addEventListener('pagehide',logFlush);document.addEventListener('visibilitychange',()=>{log(document.hidden?'app_hidden':'app_visible');if(document.hidden)logFlush()});
+const r2=a=>a.map(v=>+(+v).toFixed(2));
+function eqLog(method,before,after,extra){log('eq',Object.assign({method,before:r2(before),after:r2(after.map(v=>Math.max(-1,Math.min(1,v))))},extra||{}))}
+
 /* ---------- stage scaling + safe areas ---------- */
 const stage=$('#stage');
 stage.addEventListener('scroll',()=>{if(stage.scrollTop||stage.scrollLeft){stage.scrollTop=0;stage.scrollLeft=0}});
 const STANDALONE=matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
 function safe(){const d=document.createElement('div');d.style.cssText='position:fixed;top:0;left:0;visibility:hidden;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)';document.body.appendChild(d);const cs=getComputedStyle(d);const r=[parseFloat(cs.paddingTop)||0,parseFloat(cs.paddingBottom)||0];d.remove();return r}
+/* Figma frames contain a fake status bar (0–55) and home indicator (34). They are not drawn here:
+   their place is taken by the real safe areas. --dy/--db are computed in CSS from env() (always live,
+   never a stale 0 read by script), divided by the stage scale --sc. Only the scale is computed in JS:
+   fit the width, and also the height so the 763-px design zone + safe areas always fit (short phones). */
 let SC=1;
 function layout(){
-  const vw=innerWidth,vh=innerHeight,desk=vw>=600;
+  const vw=innerWidth,vh=Math.max(innerHeight,document.documentElement.clientHeight),desk=vw>=600;
   document.body.classList.toggle('desk',desk);
-  if(desk){SC=Math.min(1,(vh-40)/852);stage.style.height='852px';stage.style.transform=`scale(${SC})`;stage.style.setProperty('--dy','0px');stage.style.setProperty('--db','0px')}
-  else{SC=vw/393;const H=vh/SC;stage.style.height=H+'px';stage.style.transform=`scale(${SC})`;const [t,b]=safe();
-    const st=Math.max(t/SC,STANDALONE?20:12),sb=Math.max(b/SC,12);
-    const fig=QS.has('fig'); // ?fig=1: Figma geometry (iPhone status bar + home indicator space), for comparison shots
-    stage.style.setProperty('--dy',(fig?0:st-55)+'px');stage.style.setProperty('--db',(fig?0:sb-34)+'px')}
+  const fig=QS.has('fig'); // ?fig=1: Figma geometry (status bar + home indicator space), for comparison shots
+  if(desk){SC=Math.min(1,(vh-40)/852);stage.style.height='852px'}
+  else{const [t,b]=safe();const T=Math.max(t,STANDALONE?20:12),B=Math.max(b,12);
+    SC=fig?vw/393:Math.min(vw/393,(vh-T-B)/763);stage.style.height=(vh/SC)+'px'}
+  stage.style.transform=`scale(${SC})`;stage.style.setProperty('--sc',SC);
+  stage.classList.toggle('flat',desk||fig);
   placeWave();
 }
-addEventListener('resize',layout);addEventListener('orientationchange',()=>setTimeout(layout,200));
+addEventListener('resize',layout);addEventListener('orientationchange',()=>setTimeout(layout,250));addEventListener('load',layout);
+if(window.visualViewport)visualViewport.addEventListener('resize',layout);
+setTimeout(layout,300);setTimeout(layout,1200);document.addEventListener('visibilitychange',()=>{if(!document.hidden)layout()});
 
 /* ---------- wave canvas (one, shared) ---------- */
 const wave=$('#wave');
 const WAVE_POS={welcome:[330,300],taste:[120,229],sound:[162,252],wavelab:[148,229]};
 let wavePos=null;
 function placeWave(){const p=WAVE_POS[wavePos];if(!p){wave.style.opacity=0;return}
-  const dy=parseFloat(getComputedStyle(stage).getPropertyValue('--dy'))||0;wave.style.top=(p[0]+dy)+'px';wave.style.height=p[1]+'px';wave.style.opacity=''}
+  wave.style.setProperty('--wt',p[0]+'px');wave.style.height=p[1]+'px';wave.style.opacity=''}
 function setWave(k){wavePos=k;placeWave()}
 function fit(cv,w,h){const d=Math.min(2,(window.devicePixelRatio||1)*SC);if(cv.width!==Math.round(w*d)||cv.height!==Math.round(h*d)){cv.width=Math.round(w*d);cv.height=Math.round(h*d)}const c=cv.getContext('2d');c.setTransform(d,0,0,d,0,0);return c}
 
@@ -45,6 +61,7 @@ const OUT='cubic-bezier(.33,1,.68,1)';
 function show(id,dir){
   const next=$('#'+id),prev=APP.screen&&$('#'+APP.screen);
   if(prev===next)return;
+  log('screen',{from:APP.screen,to:id});
   closeSheets(true);
   if(prev){prev.classList.remove('on');if(dir&&!RM)anim(prev,[{opacity:1,transform:'translateX(0)',visibility:'visible'},{opacity:0,transform:`translateX(${dir>0?-16:16}px)`,visibility:'visible'}],300,OUT)}
   next.classList.add('on');
@@ -70,7 +87,7 @@ $$('[data-oskip]').forEach(b=>b.onclick=()=>{if(APP.screen==='s-taste'){finishOn
 $('#welcome-cta').onclick=()=>go(1,1);
 $('#setup-cta').onclick=()=>go(3,1);
 $('#taste-cta').onclick=()=>finishOnboarding();
-function finishOnboarding(){P.onboarded=true;persist();APP.view='sound';setView('buds',true);show('s-home',1)}
+function finishOnboarding(){log('onboarding_done',{genres:P.genres.slice(),noise:P.noise.mode,prefs:Object.assign({},P.prefs)});P.onboarded=true;persist();APP.view='sound';setView('buds',true);show('s-home',1)}
 
 /* ---------- Pairing (spec-ruchu §1) ---------- */
 const casecv=$('#casecv'),echo=$('#echo');
@@ -79,6 +96,7 @@ const PR={state:'idle',t0:0,frame:0,openT:null,raf:0,timers:[],ringOp:.35,ringCo
 const R0=136.5,CX=196.5,CY=196.5;
 function pairStop(){PR.timers.forEach(clearTimeout);PR.timers=[];cancelAnimationFrame(PR.raf);PR.raf=0}
 function pairSet(st){
+  log('pairing',{state:st});
   PR.state=st;const pill=$('#pair-pill'),dot=$('#pair-dot'),cta=$('#pair-cta');
   const txt={looking:'Looking for your buds…',found:'Found Unda Buds Pro',connecting:'Connecting…',connected:'You\'re connected.'}[st];
   const err=st==='notfound'||st==='btoff';
@@ -135,7 +153,7 @@ $('#pair-cta').onclick=()=>{const s=PR.state;
 
 /* ---------- Quick setup ---------- */
 const MODES=[['adaptive','Adaptive','Listens to the room and adjusts for you.'],['anc','Noise cancelling','Blocks the world out.'],['transparency','Transparency','Lets the room in, so you can talk and hear traffic.'],['off','Off','No processing. Saves battery.']];
-function renderSetupModes(){const box=$('#setup-modes');box.innerHTML='';for(const [k,l] of MODES){const b=document.createElement('button');b.type='button';b.className='chip'+(P.noise.mode===k?' on':'');b.textContent=l;b.onclick=()=>{P.noise.mode=k;persist();renderNoise()};box.appendChild(b)}}
+function renderSetupModes(){const box=$('#setup-modes');box.innerHTML='';for(const [k,l] of MODES){const b=document.createElement('button');b.type='button';b.className='chip'+(P.noise.mode===k?' on':'');b.textContent=l;b.onclick=()=>setNoiseMode(k);box.appendChild(b)}}
 function renderPrefs(){$$('.tg[data-pref]').forEach(t=>t.classList.toggle('on',!!P.prefs[t.dataset.pref]))}
 $$('.tg[data-pref]').forEach(t=>t.onclick=()=>{const k=t.dataset.pref;P.prefs[k]=!P.prefs[k];persist();renderPrefs()});
 
@@ -148,6 +166,7 @@ function renderTaste(){const box=$('#taste-genres');box.innerHTML='';
   $('#taste-cta').disabled=!P.genres.length;
   const tb=$('#taste-body');tb.classList.toggle('lim',tasteLimit);tb.textContent=tasteLimit?'Three is the limit. Tap one to swap it.':'Pick up to three. The wave takes their colour.'}
 function tasteTap(k){
+  log('genre_tap',{genre:k,selected:P.genres.includes(k),count:P.genres.length});
   if(P.genres.includes(k)){P.genres=P.genres.filter(x=>x!==k);tasteLimit=false;const last=P.genres[P.genres.length-1]||'unda';if(last!==S.palette)setGenre(last,true)}
   else if(P.genres.length>=3){tasteLimit=true}
   else{P.genres.push(k);tasteLimit=false;setGenre(k,true)}
@@ -155,7 +174,7 @@ function tasteTap(k){
 
 /* ---------- Home: view switch (Buds | Sound) ---------- */
 function setView(v,instant){
-  const old=APP.view;APP.view=v;
+  const old=APP.view;APP.view=v;if(old!==v)log('view',{to:v});
   $('#seg').classList.toggle('snd',v==='sound');$$('#seg button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));
   $('#wl-open').style.opacity=v==='sound'?1:0;$('#wl-open').style.pointerEvents=v==='sound'?'':'none';
   const a=$('#v-'+old),b=$('#v-'+v);
@@ -168,7 +187,7 @@ function setView(v,instant){
 }
 $$('#seg button').forEach(b=>b.onclick=()=>setView(b.dataset.v));
 (()=>{let x0=null,y0=null;const home=$('#s-home');
-  home.addEventListener('touchstart',e=>{if(e.target.closest('.vgraph,.pchips,.sheet,.track,input'))return;x0=e.touches[0].clientX;y0=e.touches[0].clientY},{passive:true});
+  home.addEventListener('touchstart',e=>{if(e.target.closest('.vgraph,.pchips,.sheet,.track,input,.noise'))return;x0=e.touches[0].clientX;y0=e.touches[0].clientY},{passive:true});
   home.addEventListener('touchend',e=>{if(x0==null)return;const dx=e.changedTouches[0].clientX-x0,dy=e.changedTouches[0].clientY-y0;x0=null;if(Math.abs(dx)>60&&Math.abs(dx)>Math.abs(dy)*1.5){if(dx<0&&APP.view==='buds')setView('sound');if(dx>0&&APP.view==='sound')setView('buds')}},{passive:true})})();
 
 /* ---------- Audio: 3 tracks + 5-band EQ (Web Audio) ---------- */
@@ -201,9 +220,9 @@ AU.el.addEventListener('pause',()=>{AU.playing=false;renderPlayer()});
 AU.el.addEventListener('play',()=>{AU.playing=true;renderPlayer()});
 function renderPlayer(){const tr=TRACKS[P.track];$('#p-title').textContent=tr.t;$('#p-artist').textContent=tr.a;$('#p-count').textContent=`${P.track+1} / 3`;$('#p-cover').style.background=tr.cover;
   $('#p-play-ic').src=AU.playing?'assets/icons/pause.svg':'assets/icons/play-solo.svg';$('#p-play').setAttribute('aria-label',AU.playing?'Pause':'Play')}
-$('#p-play').onclick=()=>AU.playing?pauseAudio():playAudio();
-$('#p-next').onclick=()=>loadTrack(P.track+1,AU.playing||AU.wanted);
-$('#p-prev').onclick=()=>{if(AU.el.currentTime>3){AU.el.currentTime=0;return}loadTrack(P.track-1,AU.playing||AU.wanted)};
+$('#p-play').onclick=()=>{log(AU.playing?'pause':'play',{track:P.track+1});AU.playing?pauseAudio():playAudio()};
+$('#p-next').onclick=()=>{log('next',{from:P.track+1});loadTrack(P.track+1,AU.playing||AU.wanted)};
+$('#p-prev').onclick=()=>{log('prev',{from:P.track+1});if(AU.el.currentTime>3){AU.el.currentTime=0;return}loadTrack(P.track-1,AU.playing||AU.wanted)};
 $('#p-bar').addEventListener('pointerdown',e=>{if(!AU.el.duration)return;const r=e.currentTarget.getBoundingClientRect();AU.el.currentTime=AU.el.duration*Math.min(1,Math.max(0,(e.clientX-r.left)/r.width))});
 let musicArmed=false;
 function startMusicSoon(){if(musicArmed)return;musicArmed=true;if(AU.unlocked)playAudio()}
@@ -211,38 +230,50 @@ function startMusicSoon(){if(musicArmed)return;musicArmed=true;if(AU.unlocked)pl
 addEventListener('pointerdown',e=>{if(AU.unlocked)return;AU.unlocked=true;audioInit();if(AU.ctx&&AU.ctx.state!=='running')AU.ctx.resume();if(musicArmed&&!AU.playing&&!e.target.closest('.pctl'))playAudio()},{capture:true});
 
 /* ---------- Volume card ---------- */
-function renderVol(){const h=Math.round(24+P.volume/100*(163-24));$('#vol-fill').style.height=h+'px';$('#vol-num').textContent=Math.round(P.volume);$('#vol').setAttribute('aria-valuenow',Math.round(P.volume));if(AU.g)AU.g.gain.setTargetAtTime(volGain(),AU.ctx.currentTime,.03)}
-(()=>{const g=$('.vgraph');let d=false;const set=e=>{const r=g.getBoundingClientRect();P.volume=Math.round(Math.min(100,Math.max(0,(r.bottom-4*SC-e.clientY)/(r.height-8*SC)*100)));renderVol()};
-  g.addEventListener('pointerdown',e=>{d=true;g.setPointerCapture(e.pointerId);set(e)});g.addEventListener('pointermove',e=>{if(d)set(e)});g.addEventListener('pointerup',()=>{d=false;persist()})})();
+function renderVol(){const H=$('.vgraph').clientHeight-8||217;const h=Math.round(24+P.volume/100*(H-24));$('#vol-fill').style.height=h+'px';$('#vol-num').textContent=Math.round(P.volume);$('#vol').setAttribute('aria-valuenow',Math.round(P.volume));if(AU.g)AU.g.gain.setTargetAtTime(volGain(),AU.ctx.currentTime,.03)}
+(()=>{const g=$('.vgraph');let d=false,v0=0;const set=e=>{const r=g.getBoundingClientRect();const pad=4*SC,min=24*SC;P.volume=Math.round(Math.min(100,Math.max(0,(r.bottom-pad-min-e.clientY+min*.5)/(r.height-2*pad-min)*100)));renderVol()};
+  g.addEventListener('pointerdown',e=>{d=true;v0=P.volume;g.setPointerCapture(e.pointerId);set(e)});g.addEventListener('pointermove',e=>{if(d)set(e)});g.addEventListener('pointerup',()=>{d=false;persist();log('volume',{from:v0,to:P.volume})})})();
 
-/* ---------- Noise control (card dial + sheet) ---------- */
+/* ---------- Noise control (card dial + sheet) ----------
+   Modes: adaptive (Auto) · anc · transparency · off · manual. Dragging the dial (card) or the level bar (sheet) = Manual. */
+const MODE_LABEL={adaptive:'Adaptive',anc:'Noise cancelling',transparency:'Transparency',off:'Off',manual:'Manual'};
+function noiseLevel(){return P.noise.mode==='adaptive'?60:P.noise.mode==='off'?0:P.noise.level}
 function renderDial(){
-  const svg=$('#dial'),N=24,cx=116.5,cy=126,r1=86,r2=101,on=P.noise.mode!=='off',auto=P.noise.mode==='adaptive',lv=auto?60:P.noise.level;
+  const svg=$('#dial'),N=24,cx=116.5,cy=126,r1=86,r2=101,on=P.noise.mode!=='off',auto=P.noise.mode==='adaptive',lv=noiseLevel();
   const act=Math.round(lv/100*N);let s='<defs><linearGradient id="tg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FF5C24"/><stop offset="1" stop-color="#922500"/></linearGradient></defs>';
   for(let i=0;i<=N;i++){const a=Math.PI-(i/N)*Math.PI,cs=Math.cos(a),sn=Math.sin(a);
     const lit=on&&i<act;const isA=on&&i===act;const ro=isA?r2+5:r2,ri=isA?r1-12:r1;
     s+=`<line x1="${(cx+cs*ri).toFixed(1)}" y1="${(cy-sn*ri).toFixed(1)}" x2="${(cx+cs*ro).toFixed(1)}" y2="${(cy-sn*ro).toFixed(1)}" stroke="${lit||isA?'url(#tg)':'#8A8684'}" stroke-width="${isA?5:2}" stroke-linecap="round"/>`}
   svg.innerHTML=s;$('#dial-num').textContent=!on?'Off':auto?'Auto':lv+'%'}
 function renderNoise(){
-  const m=MODES.find(x=>x[0]===P.noise.mode)||MODES[0];
-  $('#noise-mode').textContent=m[1];$('#set-noise-mode').textContent=m[1];renderDial();renderSetupModes();
-  const box=$('#nmodes');box.innerHTML='';for(const [k,l,d] of MODES){const b=document.createElement('button');b.type='button';b.className='nmode'+(P.noise.mode===k?' on':'');b.innerHTML=`<div><b>${l}</b><small>${d}</small></div><img src="assets/icons/radio-${P.noise.mode===k?'on':'off'}.svg" alt="">`;b.onclick=()=>{P.noise.mode=k;persist();renderNoise()};box.appendChild(b)}
-  const manual=P.noise.mode==='anc'||P.noise.mode==='transparency';
-  $('.nlevel').classList.toggle('off',!manual);$('#nlevel-t').textContent=manual?`Level · ${P.noise.level}%`:P.noise.mode==='adaptive'?'Level · Auto':'Level · Off';
-  $('#nlevel b').style.width=`calc(${manual?P.noise.level:P.noise.mode==='adaptive'?60:0}% - 4px)`}
-(()=>{const t=$('#nlevel');let d=false;const set=e=>{const r=t.getBoundingClientRect();P.noise.level=Math.round(Math.min(100,Math.max(0,(e.clientX-r.left)/r.width*100)));renderNoise()};
-  t.addEventListener('pointerdown',e=>{d=true;t.setPointerCapture(e.pointerId);set(e)});t.addEventListener('pointermove',e=>{if(d)set(e)});t.addEventListener('pointerup',()=>{d=false;persist()})})();
+  const lab=MODE_LABEL[P.noise.mode]||'Adaptive';
+  $('#noise-mode').textContent=lab;$('#set-noise-mode').textContent=lab;renderDial();renderSetupModes();
+  const box=$('#nmodes');box.innerHTML='';for(const [k,l,d] of MODES){const b=document.createElement('button');b.type='button';b.className='nmode'+(P.noise.mode===k?' on':'');b.innerHTML=`<div><b>${l}</b><small>${d}</small></div><img src="assets/icons/radio-${P.noise.mode===k?'on':'off'}.svg" alt="">`;b.onclick=()=>setNoiseMode(k);box.appendChild(b)}
+  const m=P.noise.mode;$('.nlevel').classList.remove('off');
+  $('#nlevel-t').textContent=m==='adaptive'?'Level · Auto':m==='off'?'Level · Off':`Level · ${P.noise.level}%`;
+  $('#nlevel b').style.width=`calc(${noiseLevel()}% - 4px)`}
+function setNoiseMode(k){const from=P.noise.mode;P.noise.mode=k;persist();renderNoise();if(from!==k)log('noise_mode',{from,to:k})}
+function setNoiseLevel(v){if(P.noise.mode!=='manual'&&P.noise.mode!=='anc'&&P.noise.mode!=='transparency')P.noise.mode='manual';else if(P.noise.mode!=='manual')P.noise.mode='manual';P.noise.level=Math.round(Math.min(100,Math.max(0,v)));renderNoise()}
+(()=>{const t=$('#nlevel');let d=false,f=null;const set=e=>{const r=t.getBoundingClientRect();setNoiseLevel((e.clientX-r.left)/r.width*100)};
+  t.addEventListener('pointerdown',e=>{d=true;f={mode:P.noise.mode,level:noiseLevel()};t.setPointerCapture(e.pointerId);set(e)});t.addEventListener('pointermove',e=>{if(d)set(e)});t.addEventListener('pointerup',()=>{if(!d)return;d=false;persist();log('noise_level',{via:'sheet',from:f,to:P.noise.level})})})();
+/* dial on the card: drag along the arc (or sideways) sets the level; a tap still opens the sheet */
+(()=>{const card=$('#noise-open'),svg=$('#dial');let st=null,dragged=false,f=null;
+  const lvAt=e=>{const r=svg.getBoundingClientRect(),k=r.width/233;const cx=r.left+116.5*k,cy=r.top+126*k;const dx=e.clientX-cx,dy=cy-e.clientY;let a=Math.atan2(Math.max(dy,0),dx);return (1-a/Math.PI)*100};
+  card.addEventListener('pointerdown',e=>{st={x:e.clientX,y:e.clientY};dragged=false;f={mode:P.noise.mode,level:noiseLevel()};card.setPointerCapture(e.pointerId)});
+  card.addEventListener('pointermove',e=>{if(!st)return;if(!dragged&&Math.hypot(e.clientX-st.x,e.clientY-st.y)>6*SC)dragged=true;if(dragged)setNoiseLevel(lvAt(e))});
+  card.addEventListener('pointerup',()=>{if(dragged){persist();log('noise_level',{via:'dial',from:f,to:P.noise.level})}st=null});
+  card.addEventListener('pointercancel',()=>{st=null;dragged=false});
+  card.addEventListener('click',e=>{if(dragged){e.preventDefault();e.stopImmediatePropagation();dragged=false;return}openSheet('sh-noise')},true)})();
 
 /* ---------- Sheets (one component, dim per sheet; spec-ruchu §2) ---------- */
-function openSheet(id){closeSheets(true);const sh=$('#'+id);sh.classList.add('open');sh.style.transform='';if(sh.dataset.dim==='1')$('#dim').classList.add('on')}
-function closeSheets(instant){$$('.sheet.open').forEach(sh=>{if(instant){sh.style.transition='none';sh.classList.remove('open');sh.offsetHeight;sh.style.transition=''}else sh.classList.remove('open');sh.style.transform=''});$('#dim').classList.remove('on')}
+function openSheet(id){closeSheets(true);log('panel_open',{id});const sh=$('#'+id);sh.classList.add('open');sh.style.transform='';if(sh.dataset.dim==='1')$('#dim').classList.add('on')}
+function closeSheets(instant){$$('.sheet.open').forEach(sh=>{log('panel_close',{id:sh.id});if(instant){sh.style.transition='none';sh.classList.remove('open');sh.offsetHeight;sh.style.transition=''}else sh.classList.remove('open');sh.style.transform=''});$('#dim').classList.remove('on')}
 $('#dim').onclick=()=>closeSheets();
 $$('[data-close]').forEach(b=>b.onclick=()=>closeSheets());
 $$('.sheet .grab').forEach(g=>{const sh=g.parentElement;let y0=null;
   g.addEventListener('pointerdown',e=>{y0=e.clientY;g.setPointerCapture(e.pointerId);sh.classList.add('drag')});
   g.addEventListener('pointermove',e=>{if(y0==null)return;sh.style.transform=`translateY(${Math.max(0,(e.clientY-y0)/SC)}px)`});
   g.addEventListener('pointerup',e=>{if(y0==null)return;const dy=(e.clientY-y0)/SC;y0=null;sh.classList.remove('drag');sh.style.transform='';if(dy>80)closeSheets()})});
-$('#noise-open').onclick=()=>openSheet('sh-noise');
 $('#gbtn').onclick=()=>openSheet('sh-eq');
 $('#advbtn').onclick=()=>openSheet('sh-eq');
 
@@ -263,30 +294,40 @@ function updatePhone(){
   if(W.state==='idle')persist();
 }
 function busyBlock(){if(APP.offline){W.sentence='Can’t reach your buds. Check they’re connected.';updatePhone();return true}return false}
-function ask(q,fromMic){
+/* Polish keywords (ZL-002 pt 13a): mapped to English tokens before parse(); parse() and answers stay 1:1 (English). */
+const PLW=[['flat',['plasko','neutralnie','reset','oryginalnie','jak bylo']],['less',['mniej','sciszyc','scisz','za duzo','za mocno','slabiej','ogranicz','ograniczyc']],
+ ['bass',['bas','basu','basy','basow','niskie','niskich','dol','dolu','cieplej','cieplo','cieply','mocniej','dudni','dudnienie']],
+ ['bright',['jasniej','jasno','wysokie','wysokich','gora','gory','soprany','sopranow','czysciej','klarowniej','szczegoly','szczegolow']],
+ ['vocal',['wokal','wokalu','glos','glosu','glosy','glosow','spiew','spiewu','podcast','mowa','mowy','slychac slowa']],
+ ['calm',['spokojniej','spokojnie','lagodniej','relaks','relaksu','sen','snu','wyciszyc','wycisz']],
+ ['party',['impreza','imprezy','energia','energii','glosniej','silownia','silowni','trening','klub']]];
+function plNorm(t){return (' '+t.toLowerCase().replace(/ł/g,'l').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,' ')+' ')}
+function withPL(q){const n=plNorm(q),add=[];for(const [en,ws] of PLW)if(ws.some(w=>n.includes(' '+w+' ')))add.push(en);return add.length?q+' '+add.join(' '):q}
+function ask(q,fromMic,method){
   if(busyBlock())return;
+  method=method||(fromMic?'voice':'chip');
   if(!fromMic)W.viaMic=false;
   const inp=$('#q');
   if(fromMic)inp.value=q;
   setState('thinking');clearTimeout(W.timer);
-  W.timer=setTimeout(()=>{if(fromMic)inp.value='';const r=parse(q);if(r)changeTo(r[0],r[1]);else{W.sentence='I didn’t catch that. Try “warmer” or “more bass”.';setState('idle')}},1100);
+  W.timer=setTimeout(()=>{if(fromMic)inp.value='';const r=parse(withPL(q));log('describe',{via:method,text:q,understood:!!r});if(r){eqLog(method,W.eq,r[0],{text:q});changeTo(r[0],r[1])}else{W.sentence='I didn’t catch that. Try “warmer” or “more bass”.';setState('idle')}},1100);
 }
 function refine(a){
   if(busyBlock())return;
-  if(a==='more'){if(W.eq.some(v=>Math.abs(v)>=.99)){W.sentence='That’s as far as it goes. Try something else?';updatePhone();return}changeTo(W.eq.map(v=>v*1.35),'Pushed it a little further.');return}
-  if(a==='less'){changeTo(W.eq.map(v=>v*.6),'Dialled it back a touch.');return}
-  if(a==='undo'){if(!W.hist.length)return;const prev=W.hist.pop();W.from=W.eq.slice();W.to=prev;W.sentence='Back to how it was.';setState('changing');return}
-  if(a==='else'){ask(DEMO[Math.floor(Math.random()*DEMO.length)]);return}
-  ask(a);
+  if(a==='more'){if(W.eq.some(v=>Math.abs(v)>=.99)){W.sentence='That’s as far as it goes. Try something else?';updatePhone();return}eqLog('chip',W.eq,W.eq.map(v=>v*1.35),{chip:'A bit more'});changeTo(W.eq.map(v=>v*1.35),'Pushed it a little further.');return}
+  if(a==='less'){eqLog('chip',W.eq,W.eq.map(v=>v*.6),{chip:'Less'});changeTo(W.eq.map(v=>v*.6),'Dialled it back a touch.');return}
+  if(a==='undo'){if(!W.hist.length)return;const prev=W.hist.pop();eqLog('undo',W.eq,prev);W.from=W.eq.slice();W.to=prev;W.sentence='Back to how it was.';setState('changing');return}
+  if(a==='else'){ask(DEMO[Math.floor(Math.random()*DEMO.length)],false,'chip');return}
+  ask(a,false,'chip');
 }
-$('#ask').addEventListener('submit',e=>{e.preventDefault();const inp=$('#q');const q=inp.value.trim();if(q){inp.value='';inp.blur();ask(q)}});
+$('#ask').addEventListener('submit',e=>{e.preventDefault();const inp=$('#q');const q=inp.value.trim();if(q){inp.value='';inp.blur();ask(q,false,'text')}});
 
 /* mic: Web Speech API; without support → typing only */
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
 let rec=null,silT=null,heard='';
 function micEnd(){clearTimeout(silT);silT=null;if(rec){const r=rec;rec=null;try{r.abort()}catch(e){}}}
 function silence(){micEnd();W.viaMic=false;W.sentence='Still here. Say it, or type it below.';setState('idle')}
-function blocked(){micEnd();APP.micBlocked=true;W.viaMic=false;W.sentence='I can’t hear you. Allow the microphone, or type instead.';setState('idle');renderMic()}
+function blocked(){log('mic_denied');micEnd();APP.micBlocked=true;W.viaMic=false;W.sentence='I can’t hear you. Allow the microphone, or type instead.';setState('idle');renderMic()}
 function renderMic(){$('#v-sound').classList.toggle('micoff',APP.micBlocked||APP.offline||!SR)}
 function listen(){
   clearTimeout(W.timer);
@@ -294,7 +335,7 @@ function listen(){
   if(W.state==='listening'){const q=heard.trim();micEnd();if(q)ask(q,true);else silence();return}
   if(!SR){$('#q').focus();return}
   W.viaMic=true;heard='';$('#q').value='';
-  try{rec=new SR();rec.lang='en-US';rec.interimResults=true;rec.continuous=false;rec.maxAlternatives=1}catch(e){rec=null;$('#q').focus();return}
+  try{rec=new SR();rec.lang=/^pl\b/i.test(navigator.language||'')?'pl-PL':'en-US';rec.interimResults=true;rec.continuous=false;rec.maxAlternatives=1}catch(e){rec=null;$('#q').focus();return}
   const me=rec;
   rec.onresult=ev=>{if(rec!==me)return;let s='',fin=false;for(let i=0;i<ev.results.length;i++){s+=ev.results[i][0].transcript;if(ev.results[i].isFinal)fin=true}heard=s;clearTimeout(silT);silT=setTimeout(()=>{if(rec===me){const q=heard.trim();micEnd();q?ask(q,true):silence()}},fin?50:1600)};
   rec.onerror=ev=>{if(rec!==me)return;if(ev.error==='not-allowed'||ev.error==='service-not-allowed'||ev.error==='audio-capture')blocked();else if(ev.error==='no-speech')silence();else if(ev.error!=='aborted'){micEnd();W.viaMic=false;setState('idle')}};
@@ -304,7 +345,7 @@ function listen(){
 $('#micb').addEventListener('click',listen);
 
 /* ---------- Advanced EQ sheet (1:1 Wave Lab) ---------- */
-function setGenre(k,quiet){if(k===S.palette&&!genreDirty())return;if(k!==S.palette){W.prevPal=colorsNow();W.palT=NOW;S.palette=k;save()}W.viaMic=false;changeTo(GENRE_EQ[k],GENRE_SENT[k]);if(quiet)W.hist=[]}
+function setGenre(k,quiet){if(k===S.palette&&!genreDirty())return;if(k!==S.palette){W.prevPal=colorsNow();W.palT=NOW;S.palette=k;save()}W.viaMic=false;eqLog('genre',W.eq,GENRE_EQ[k],{genre:k,via:quiet?'taste':'advanced_eq'});changeTo(GENRE_EQ[k],GENRE_SENT[k]);if(quiet)W.hist=[]}
 function genreDirty(){const p=GENRE_EQ[S.palette];return W.eq.some((v,i)=>Math.abs(v-p[i])>.02)}
 function renderGenreChips(){const box=$('#gchips');box.innerHTML='';
   for(const k of GENRE_ORDER){const p=PAL[k];const on=k===S.palette;const b=document.createElement('button');b.type='button';b.className='chip g'+(on?' on':'');
@@ -314,13 +355,13 @@ BANDS.forEach((lab,i)=>{const d=document.createElement('div');d.className='band'
   let drag=false;const setFrom=e=>{const r=t.getBoundingClientRect();const v=1-2*Math.min(1,Math.max(0,(e.clientY-r.top)/r.height));if(W.state==='changing')W.state='idle';W.eq[i]=v;W.to=W.eq.slice()};
   t.addEventListener('pointerdown',e=>{if(APP.offline)return;drag=true;t.setPointerCapture(e.pointerId);W.hist.push(W.eq.slice());setFrom(e)});
   t.addEventListener('pointermove',e=>{if(drag)setFrom(e)});
-  t.addEventListener('pointerup',()=>{if(!drag)return;drag=false;updatePhone()})});
-$('#rst').onclick=()=>{if(genreDirty()&&!busyBlock()){W.viaMic=false;changeTo(GENRE_EQ[S.palette],'Back to how it was.')}};
+  t.addEventListener('pointerup',()=>{if(!drag)return;drag=false;eqLog('slider',W.hist[W.hist.length-1]||W.eq,W.eq,{band:BANDS[i]});updatePhone()})});
+$('#rst').onclick=()=>{if(genreDirty()&&!busyBlock()){W.viaMic=false;eqLog('reset',W.eq,GENRE_EQ[S.palette],{via:'advanced_eq'});changeTo(GENRE_EQ[S.palette],'Back to how it was.')}};
 function renderBands(){const H0=fills[0].parentElement.clientHeight-4;for(let i=0;i<5;i++){const v=Math.max(-1,Math.min(1,W.eq[i]));fills[i].style.height=(4+(v+1)/2*(H0-4))+'px'}$('#rst').disabled=!genreDirty()}
 
 /* ---------- Wave Lab screen (1:1) ---------- */
 let WLT='shape',WLtw=null;
-function wlApply(p){const from={},to={};for(const k of WLK){if(typeof p[k]==='number'){from[k]=S[k];to[k]=p[k]}}
+function wlApply(p){log('wavelab',{action:'preset',preset:p.name});const from={},to={};for(const k of WLK){if(typeof p[k]==='number'){from[k]=S[k];to[k]=p[k]}}
   if(p.colour!==S.colour){W.prevPal=colorsNow();W.palT=NOW;S.colour=p.colour}S.mode=p.mode;
   const t0=performance.now();cancelAnimationFrame(WLtw);
   const step=()=>{const k=Math.min(1,(performance.now()-t0)/400),e=1-Math.pow(1-k,3);
@@ -330,45 +371,75 @@ function wlBar(k,label){const w=document.createElement('div');const l=document.c
   const t=document.createElement('div');t.className='wlbar';t.dataset.k=k;const f=document.createElement('b');t.appendChild(f);
   const set=e=>{const r=t.getBoundingClientRect(),q=Math.min(1,Math.max(0,(e.clientX-r.left)/r.width)),R=WLR[k];let v=R[0]+q*(R[1]-R[0]);v=Math.round(v/R[2])*R[2];S[k]=+v.toFixed(3);wlSync()};
   let d=false;t.addEventListener('pointerdown',e=>{d=true;t.setPointerCapture(e.pointerId);set(e)});t.addEventListener('pointermove',e=>{if(d)set(e)});
-  t.addEventListener('pointerup',()=>{d=false;save()});w.appendChild(l);w.appendChild(t);return w}
+  t.addEventListener('pointerup',()=>{if(!d)return;d=false;save();log('wavelab',{action:'slider',key:k,value:S[k]})});w.appendChild(l);w.appendChild(t);return w}
 function wlChip(label,on,fn){const b=document.createElement('button');b.type='button';b.className='chip'+(on?' on':'');b.textContent=label;b.onclick=fn;return b}
 function wlRender(){for(const k in WLR)S[k]=clampR(k,S[k]);
   const pane=$('#wlpane');pane.innerHTML='';
   if(WLT==='shape'){const w=document.createElement('div');const l=document.createElement('span');l.className='wll';l.textContent='Style';w.appendChild(l);
     const row=document.createElement('div');row.className='wlrow';
-    for(const [m,n] of [['depth','Terrain'],['across','Lines'],['grid','Grid']])row.appendChild(wlChip(n,S.mode===m,()=>{S.mode=m;save();wlRender()}));
+    for(const [m,n] of [['depth','Terrain'],['across','Lines'],['grid','Grid']])row.appendChild(wlChip(n,S.mode===m,()=>{S.mode=m;save();log('wavelab',{action:'style',value:m});wlRender()}));
     w.appendChild(row);pane.appendChild(w);pane.appendChild(wlBar('lines','Density'));pane.appendChild(wlBar('amp','Height'));pane.appendChild(wlBar('depth','Depth'))}
   if(WLT==='light'){const w=document.createElement('div');const l=document.createElement('span');l.className='wll';l.textContent='Colour';w.appendChild(l);
     const row=document.createElement('div');row.className='wlrow';
-    row.appendChild(wlChip('Auto',S.colour==='auto',()=>{if(S.colour!=='auto'){W.prevPal=colorsNow();W.palT=NOW;S.colour='auto';save();wlRender()}}));
+    row.appendChild(wlChip('Auto',S.colour==='auto',()=>{if(S.colour!=='auto'){W.prevPal=colorsNow();W.palT=NOW;S.colour='auto';save();log('wavelab',{action:'colour',value:'auto'});wlRender()}}));
     for(const k of ['unda','electronic','rock','hiphop','jazz','classical','pop','chill']){const c=PAL[k].c;const b=document.createElement('button');b.type='button';b.className='sw'+(S.colour===k?' on':'');b.title=PAL[k].name;b.setAttribute('aria-label',PAL[k].name);
-      b.style.background=`linear-gradient(135deg,${c[2]},${c[1]} 55%,${c[0]})`;b.onclick=()=>{if(S.colour!==k){W.prevPal=colorsNow();W.palT=NOW;S.colour=k;save();wlRender()}};row.appendChild(b)}
+      b.style.background=`linear-gradient(135deg,${c[2]},${c[1]} 55%,${c[0]})`;b.onclick=()=>{if(S.colour!==k){W.prevPal=colorsNow();W.palT=NOW;S.colour=k;save();log('wavelab',{action:'colour',value:k});wlRender()}};row.appendChild(b)}
     w.appendChild(row);pane.appendChild(w);pane.appendChild(wlBar('glow','Glow'));pane.appendChild(wlBar('width','Line weight'))}
   if(WLT==='motion'){pane.appendChild(wlBar('speed','Speed'));pane.appendChild(wlBar('organic','Flow'));
     const m=document.createElement('div');m.className='wlmo';m.innerHTML='<div><span class="wll" style="margin:0">Motion off</span><small>Follows your system’s reduced-motion setting.</small></div>';
     const tg=document.createElement('button');tg.type='button';tg.className='tg'+((S.motionOff||RM)?' on':'');tg.setAttribute('aria-label','Motion off');tg.innerHTML='<i></i>';
-    tg.onclick=()=>{S.motionOff=!S.motionOff;save();wlRender()};m.appendChild(tg);pane.appendChild(m)}
+    tg.onclick=()=>{S.motionOff=!S.motionOff;save();log('wavelab',{action:'motion_off',value:S.motionOff});wlRender()};m.appendChild(tg);pane.appendChild(m)}
   const pre=$('#wlpre');pre.innerHTML='';
   for(const k in PRESETS)pre.appendChild(wlChip(PRESETS[k].name,wlMatch(PRESETS[k]),()=>wlApply(PRESETS[k])));
   $$('#wltabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===WLT));wlSync()}
 function wlSync(){$$('#wlpane .wlbar').forEach(t=>{const k=t.dataset.k,R=WLR[k];const q=(clampR(k,S[k])-R[0])/(R[1]-R[0]);t.firstChild.style.width=`calc(${(q*100).toFixed(1)}% - 4px)`});
   $$('#wlpre .chip').forEach((b,i)=>b.classList.toggle('on',wlMatch(Object.values(PRESETS)[i])));
   $('#wlrst').disabled=wlMatch(PRESETS.classic)&&!S.motionOff}
-$$('#wltabs button').forEach(b=>b.onclick=()=>{if(WLT===b.dataset.t)return;const p=$('#wlpane');p.style.opacity=0;setTimeout(()=>{WLT=b.dataset.t;wlRender();p.style.opacity=1},120)});
+$$('#wltabs button').forEach(b=>b.onclick=()=>{if(WLT===b.dataset.t)return;const p=$('#wlpane');p.style.opacity=0;log('wavelab',{action:'tab',value:b.dataset.t});setTimeout(()=>{WLT=b.dataset.t;wlRender();p.style.opacity=1},120)});
 $('#wlrst').onclick=()=>{S.motionOff=false;wlApply(PRESETS.classic)};
 
 /* ---------- navigation inside Home ---------- */
 const stack=[];
 function push(id){stack.push(APP.screen);show(id,1)}
-function pop(){const id=stack.pop()||'s-home';save();show(id,-1);if(id==='s-home')setView(APP.view,true)}
+function pop(){const id=stack.pop()||(P.onboarded?'s-home':'s-welcome');save();show(id,-1);if(id==='s-home')setView(APP.view,true)}
 $$('[data-back]').forEach(b=>b.onclick=pop);
 $('#wl-open').onclick=()=>push('s-wavelab');
 $('#set-open').onclick=()=>push('s-settings');
 $('#wl-set').onclick=()=>push('s-settings');
 $('#set-wl').onclick=()=>push('s-wavelab');
 $('#set-noise').onclick=()=>openSheet('sh-noise');
-$('#set-reset').onclick=()=>{const p=GENRE_EQ[S.palette];W.hist=[];W.from=W.eq.slice();W.to=p.slice();W.sentence=GENRE_SENT[S.palette];setState('changing');toast('Back to your genre’s default EQ.')};
+$('#set-reset').onclick=()=>{const p=GENRE_EQ[S.palette];eqLog('reset',W.eq,p,{via:'settings'});W.hist=[];W.from=W.eq.slice();W.to=p.slice();W.sentence=GENRE_SENT[S.palette];setState('changing');toast('Back to your genre’s default EQ.')};
 function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>t.classList.remove('show'),2200)}
+
+/* ---------- Share test results (Settings › Share test results, or ?results) ---------- */
+const TK='unda-tester';
+function resSummary(){
+  const ev=LOGA,sess=[...new Set(ev.map(x=>x.s))];const first=ev[0],last=ev[ev.length-1];
+  const eq=ev.filter(x=>x.e==='eq'),by={};eq.forEach(x=>by[x.method]=(by[x.method]||0)+1);
+  const desc=ev.filter(x=>x.e==='describe'),ok=desc.filter(x=>x.understood).length;
+  const mins=first&&last?Math.max(1,Math.round((last.t-first.t)/60000)):0;
+  const st=ev.filter(x=>x.e==='session').some(x=>x.standalone);
+  return {sessions:sess.length,minutes:mins,events:ev.length,eqChanges:eq.length,eqByMethod:by,descriptions:desc.length,understood:ok,standalone:st};
+}
+function renderResults(){const r=resSummary();const m=Object.entries(r.eqByMethod).map(([k,v])=>k+' '+v).join(' · ')||'none';
+  $('#res-sum').innerHTML=`Sessions: ${r.sessions} · ${r.minutes} min<br>Sound changes: ${r.eqChanges} (${m})<br>Descriptions: ${r.descriptions} · understood ${r.understood}<br>Home Screen app: ${r.standalone?'yes':'no'} · events: ${r.events}`;
+  let t='';try{t=localStorage.getItem(TK)||''}catch(e){}$('#tester').value=t;
+  $('#res-share').textContent=navigator.share?'Share':'Copy results'}
+$('#tester').addEventListener('input',e=>{try{localStorage.setItem(TK,e.target.value.trim())}catch(err){}});
+$('#res-share').onclick=async()=>{
+  logFlush();const tester=($('#tester').value||'').trim()||'unknown';
+  const payload={app:'unda',version:SW_V,tester,exported:new Date().toISOString(),summary:resSummary(),events:LOGA};
+  const json=JSON.stringify(payload);const name=`unda-results-${tester.replace(/[^a-z0-9_-]/gi,'')||'tester'}.json`;
+  const text=`Unda test results – ${tester}\n`+json;
+  try{
+    if(navigator.share){const file=typeof File==='function'?new File([json],name,{type:'application/json'}):null;
+      if(file&&navigator.canShare&&navigator.canShare({files:[file]}))await navigator.share({title:`Unda test results – ${tester}`,files:[file]});
+      else await navigator.share({title:`Unda test results – ${tester}`,text});
+      log('results_shared',{tester});return}
+  }catch(e){if(e&&e.name==='AbortError')return}
+  try{await navigator.clipboard.writeText(text);toast('Results copied.');log('results_copied',{tester})}catch(e){toast('Could not copy results.')}
+};
+$('#set-results').onclick=()=>{renderResults();push('s-results')};
 
 /* ---------- connection states (debug / demo) ---------- */
 function setDisconnected(on){APP.disconnected=on;$('#s-home').classList.toggle('disc-on',on);$('#sdot').classList.toggle('off',on||APP.offline);$('#set-conn').textContent=on?'Not connected · Firmware 1.0.2':'Connected · Firmware 1.0.2'}
@@ -414,7 +485,8 @@ if('serviceWorker' in navigator&&location.protocol!=='file:')navigator.serviceWo
 AU.el.src=TRACKS[P.track].src;
 renderPlayer();renderVol();renderNoise();renderPrefs();renderTaste();renderMic();updatePhone();setView('buds',true);
 layout();
-show(P.onboarded?'s-home':'s-welcome');
+log('session',{standalone:STANDALONE,ua:navigator.userAgent,lang:navigator.language,screen:screen.width+'x'+screen.height,dpr:devicePixelRatio,onboarded:P.onboarded,version:SW_V});
+if(QS.has('results')){show(P.onboarded?'s-home':'s-welcome');renderResults();push('s-results')}else show(P.onboarded?'s-home':'s-welcome');
 requestAnimationFrame(loop);
 /* ---------- ?shot=<name>: jump to a state for comparison screenshots ---------- */
 const SHOT=QS.get('shot');
@@ -425,7 +497,7 @@ if(SHOT){$('#debug').hidden=true;$('#a2hs').hidden=true;
     'pairing-notfound':()=>{show('s-pair');pairStart('notfound');PR.timers.forEach(clearTimeout);PR.timers=[];PR.openT=performance.now()-5000;pairSet('notfound')},
     setup:()=>show('s-setup'),
     taste:()=>{show('s-taste');['unda','jazz','electronic'].forEach(k=>tasteTap(k));setTimeout(()=>tasteTap('rock'),50)},
-    buds, 'buds-noise':()=>{buds();P.noise.mode='anc';renderNoise();openSheet('sh-noise')}, 'buds-disconnected':()=>{buds();setDisconnected(true)},
+    buds, 'buds-manual':()=>{buds();P.volume=100;P.noise.mode='manual';P.noise.level=60;renderVol();renderNoise()}, 'results':()=>{buds();renderResults();push('s-results')}, 'buds-noise':()=>{buds();P.noise.mode='anc';renderNoise();openSheet('sh-noise')}, 'buds-disconnected':()=>{buds();setDisconnected(true)},
     sound, 'sound-result':()=>{sound();ask('more bass')}, 'sound-listening':()=>{sound();W.viaMic=true;setState('listening')},
     'sound-eq':()=>{sound();openSheet('sh-eq')}, 'sound-offline':()=>{sound();setOffline(true)}, 'sound-micblocked':()=>{sound();blocked()},
     settings:()=>{buds();push('s-settings')}, wavelab:()=>{sound();push('s-wavelab')}};

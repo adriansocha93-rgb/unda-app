@@ -11,8 +11,8 @@
 <meta name="apple-mobile-web-app-title" content="Unda">
 <meta name="format-detection" content="telephone=no">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="apple-touch-icon" href="assets/app-icon/apple-touch-icon.png">
-<link rel="icon" type="image/png" sizes="192x192" href="assets/app-icon/icon-192.png">
+<link rel="apple-touch-icon" href="assets/app-icon/apple-touch-icon.png?v=2">
+<link rel="icon" type="image/png" sizes="192x192" href="assets/app-icon/icon-192.png?v=2">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@500&family=Hanken+Grotesk:wght@400;500&display=swap" rel="stylesheet">
@@ -174,8 +174,21 @@
       <div class="lrow off"><div><b>Help &amp; support</b></div><img class="chev" src="assets/icons/chevron-down.svg" alt=""></div>
       <i class="sp"></i><h3 class="t-sec">About</h3>
       <div class="lrow about"><div><b>Music</b><small>Funky Jazz Upbeat – berrydeep<br>House Music – iepmusic<br>Nie pytaj – u_y21m457ekh<br>Pixabay Music · Pixabay Content License</small></div></div>
+      <button class="lrow" type="button" id="set-results"><div><b>Share test results</b></div><img class="chev" src="assets/icons/chevron-down.svg" alt=""></button>
       <div class="ghost">Forget these buds</div>
     </div>
+  </section>
+
+  <!-- ============ Share test results (ZL-002 pt 13b; not in Figma – built from Settings rows + Button) ============ -->
+  <section class="screen" id="s-results">
+    <header class="hbar top"><div class="hback"><button class="ib" type="button" data-back aria-label="Back"><img src="assets/icons/back.svg" alt=""></button><h2 class="t-h2">Test results</h2></div></header>
+    <div class="set-content">
+      <h3 class="t-sec">Your tester number</h3>
+      <input class="field" id="tester" placeholder="e.g. P3" autocomplete="off" autocapitalize="characters" spellcheck="false">
+      <i class="sp"></i><h3 class="t-sec">Summary</h3>
+      <div class="lrow"><div><small id="res-sum"></small></div></div>
+    </div>
+    <button class="btn bottom" id="res-share" type="button">Share</button>
   </section>
 
   <!-- ============ Wave Lab (242:3401 / 263:365 / 263:561) ============ -->
@@ -210,7 +223,7 @@
   </div>
 
   <div class="a2hs" id="a2hs" hidden>
-    <img src="assets/app-icon/icon-192.png" alt="" width="40" height="40">
+    <img src="assets/app-icon/icon-192.png?v=2" alt="" width="40" height="40">
     <div><b>Add Unda to your Home Screen</b><small id="a2hs-how">Tap Share, then “Add to Home Screen”.</small></div>
     <button type="button" class="x" id="a2hs-x" aria-label="Close"><img src="assets/icons/close.svg" alt=""></button>
   </div>
