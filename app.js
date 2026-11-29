@@ -3,7 +3,7 @@
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const QS=new URLSearchParams(location.search);
 const KEY='unda-app';
-const SW_V='unda-v2';
+const SW_V='unda-v3';
 if(QS.has('reset')){try{localStorage.removeItem(KEY);localStorage.removeItem(WAVE_KEY);localStorage.removeItem('unda-a2hs');localStorage.removeItem('unda-log');localStorage.removeItem('unda-tester')}catch(e){}history.replaceState(null,'',location.pathname+(QS.has('debug')?'?debug=1':''));location.reload();return}
 const DEBUG=QS.has('debug');
 
@@ -62,6 +62,7 @@ function show(id,dir){
   const next=$('#'+id),prev=APP.screen&&$('#'+APP.screen);
   if(prev===next)return;
   log('screen',{from:APP.screen,to:id});
+  if(rec&&id!=='s-home'){micEnd('screen_change');W.viaMic=false;W.state='idle'}
   closeSheets(true);
   if(prev){prev.classList.remove('on');if(dir&&!RM)anim(prev,[{opacity:1,transform:'translateX(0)',visibility:'visible'},{opacity:0,transform:`translateX(${dir>0?-16:16}px)`,visibility:'visible'}],300,OUT)}
   next.classList.add('on');
@@ -174,7 +175,7 @@ function tasteTap(k){
 
 /* ---------- Home: view switch (Buds | Sound) ---------- */
 function setView(v,instant){
-  const old=APP.view;APP.view=v;if(old!==v)log('view',{to:v});
+  const old=APP.view;APP.view=v;if(v!=='sound'&&rec){micEnd('view_change');W.viaMic=false;setState('idle')}if(old!==v)log('view',{to:v});
   $('#seg').classList.toggle('snd',v==='sound');$$('#seg button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));
   $('#wl-open').style.opacity=v==='sound'?1:0;$('#wl-open').style.pointerEvents=v==='sound'?'':'none';
   const a=$('#v-'+old),b=$('#v-'+v);
@@ -322,26 +323,56 @@ function refine(a){
 }
 $('#ask').addEventListener('submit',e=>{e.preventDefault();const inp=$('#q');const q=inp.value.trim();if(q){inp.value='';inp.blur();ask(q,false,'text')}});
 
-/* mic: Web Speech API; without support → typing only */
+/* mic: Web Speech API; without support → typing only.
+   ZL-002 pt 8 (critical, iOS): the mic starts ONLY from the mic button; a second tap, a result, 5 s of silence,
+   any error, leaving the app or a 12 s safety limit always end it. While listening the music is paused; after the
+   mic is released the audio session goes back to playback, the AudioContext is resumed and the track is reloaded
+   at the same position (iOS switches the audio route to record mode and lowers the quality). No getUserMedia is used. */
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
-let rec=null,silT=null,heard='';
-function micEnd(){clearTimeout(silT);silT=null;if(rec){const r=rec;rec=null;try{r.abort()}catch(e){}}}
-function silence(){micEnd();W.viaMic=false;W.sentence='Still here. Say it, or type it below.';setState('idle')}
-function blocked(){log('mic_denied');micEnd();APP.micBlocked=true;W.viaMic=false;W.sentence='I can’t hear you. Allow the microphone, or type instead.';setState('idle');renderMic()}
+let rec=null,silT=null,capT=null,heard='',micMusic=null,restoreT=null,restorePending=null;
+function micEnd(reason){
+  clearTimeout(silT);silT=null;clearTimeout(capT);capT=null;
+  const r=rec;rec=null;
+  if(r){r.onresult=r.onerror=r.onend=null;try{r.stop()}catch(e){}try{r.abort()}catch(e){}log('mic_stop',{reason:reason||'end'})}
+  if(micMusic){const m=micMusic;micMusic=null;restorePending=m;clearTimeout(restoreT);restoreT=setTimeout(()=>{restorePending=null;audioRestore(m)},350)}
+}
+async function audioRestore(m){
+  if(rec)return; // a new listening session took over; it restores later
+  try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(e){}
+  try{if(AU.ctx&&AU.ctx.state!=='running')await AU.ctx.resume()}catch(e){}
+  if(!m.was){log('audio_resumed',{played:false,time:+m.t.toFixed(1),ctx:AU.ctx&&AU.ctx.state});return}
+  try{
+    const t=m.t,src=TRACKS[m.track].src;AU.el.pause();AU.el.src=src;AU.el.load();
+    await new Promise(res=>{const done=()=>{AU.el.removeEventListener('loadedmetadata',done);res()};AU.el.addEventListener('loadedmetadata',done);setTimeout(done,2500)});
+    try{AU.el.currentTime=t}catch(e){}
+    await playAudio();
+  }catch(e){}
+  log('audio_resumed',{played:AU.playing,track:m.track+1,time:+m.t.toFixed(1),ctx:AU.ctx&&AU.ctx.state});
+}
+function micMusicPause(){if(restorePending){clearTimeout(restoreT);micMusic=restorePending;restorePending=null}else micMusic={was:!AU.el.paused&&AU.playing,t:AU.el.currentTime||0,track:P.track};AU.el.pause()}
+function silence(reason){micEnd(reason||'silence');W.viaMic=false;W.sentence='Still here. Say it, or type it below.';setState('idle')}
+function blocked(){log('mic_denied');micEnd('denied');APP.micBlocked=true;W.viaMic=false;W.sentence='I can’t hear you. Allow the microphone, or type instead.';setState('idle');renderMic()}
 function renderMic(){$('#v-sound').classList.toggle('micoff',APP.micBlocked||APP.offline||!SR)}
+function finishHeard(reason){const q=heard.trim();if(q){micEnd(reason);ask(q,true)}else silence(reason==='result'?'silence':reason)}
 function listen(){
   clearTimeout(W.timer);
+  if(rec||W.state==='listening'){finishHeard('user_tap');return}   // a second tap always stops
   if(busyBlock())return;
-  if(W.state==='listening'){const q=heard.trim();micEnd();if(q)ask(q,true);else silence();return}
   if(!SR){$('#q').focus();return}
   W.viaMic=true;heard='';$('#q').value='';
-  try{rec=new SR();rec.lang=/^pl\b/i.test(navigator.language||'')?'pl-PL':'en-US';rec.interimResults=true;rec.continuous=false;rec.maxAlternatives=1}catch(e){rec=null;$('#q').focus();return}
-  const me=rec;
-  rec.onresult=ev=>{if(rec!==me)return;let s='',fin=false;for(let i=0;i<ev.results.length;i++){s+=ev.results[i][0].transcript;if(ev.results[i].isFinal)fin=true}heard=s;clearTimeout(silT);silT=setTimeout(()=>{if(rec===me){const q=heard.trim();micEnd();q?ask(q,true):silence()}},fin?50:1600)};
-  rec.onerror=ev=>{if(rec!==me)return;if(ev.error==='not-allowed'||ev.error==='service-not-allowed'||ev.error==='audio-capture')blocked();else if(ev.error==='no-speech')silence();else if(ev.error!=='aborted'){micEnd();W.viaMic=false;setState('idle')}};
-  rec.onend=()=>{if(rec!==me)return;const q=heard.trim();micEnd();q?ask(q,true):silence()};
-  try{rec.start();APP.micBlocked=false;renderMic();setState('listening');silT=setTimeout(()=>{if(rec===me&&!heard.trim())silence()},5000)}catch(e){blocked()}
+  let r;try{r=new SR();r.lang=/^pl\b/i.test(navigator.language||'')?'pl-PL':'en-US';r.interimResults=true;r.continuous=false;r.maxAlternatives=1}catch(e){W.viaMic=false;$('#q').focus();return}
+  rec=r;micMusicPause();log('mic_start',{lang:r.lang,musicWasPlaying:micMusic.was});
+  r.onresult=ev=>{if(rec!==r)return;let s='',fin=false;for(let i=0;i<ev.results.length;i++){s+=ev.results[i][0].transcript;if(ev.results[i].isFinal)fin=true}heard=s;clearTimeout(silT);silT=setTimeout(()=>{if(rec===r)finishHeard('result')},fin?50:1600)};
+  r.onerror=ev=>{if(rec!==r)return;if(ev.error==='not-allowed'||ev.error==='service-not-allowed'||ev.error==='audio-capture')blocked();else if(ev.error==='no-speech')silence();else{micEnd('error_'+ev.error);W.viaMic=false;setState('idle')}};
+  r.onend=()=>{if(rec!==r)return;finishHeard('ended')};
+  try{r.start();APP.micBlocked=false;renderMic();setState('listening');
+    silT=setTimeout(()=>{if(rec===r&&!heard.trim())silence()},5000);
+    capT=setTimeout(()=>{if(rec===r)finishHeard('limit')},12000);
+  }catch(e){blocked()}
 }
+// leaving the app / screen always releases the mic
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&rec){micEnd('hidden');W.viaMic=false;setState('idle')}});
+addEventListener('pagehide',()=>{if(rec)micEnd('pagehide')});
 $('#micb').addEventListener('click',listen);
 
 /* ---------- Advanced EQ sheet (1:1 Wave Lab) ---------- */
@@ -443,7 +474,7 @@ $('#set-results').onclick=()=>{renderResults();push('s-results')};
 
 /* ---------- connection states (debug / demo) ---------- */
 function setDisconnected(on){APP.disconnected=on;$('#s-home').classList.toggle('disc-on',on);$('#sdot').classList.toggle('off',on||APP.offline);$('#set-conn').textContent=on?'Not connected · Firmware 1.0.2':'Connected · Firmware 1.0.2'}
-function setOffline(on){APP.offline=on;$('#s-home').classList.toggle('offline',on);stage.classList.toggle('offline',on);$('#sdot').classList.toggle('off',on||APP.disconnected);if(on){micEnd();clearTimeout(W.timer);W.state='idle';W.sentence='Can’t reach your buds. Check they’re connected.'}else if(W.sentence.startsWith('Can’t reach')){W.sentence='Here’s your sound. Tell me how it should feel.'}renderMic();updatePhone()}
+function setOffline(on){APP.offline=on;$('#s-home').classList.toggle('offline',on);stage.classList.toggle('offline',on);$('#sdot').classList.toggle('off',on||APP.disconnected);if(on){micEnd('offline');clearTimeout(W.timer);W.state='idle';W.sentence='Can’t reach your buds. Check they’re connected.'}else if(W.sentence.startsWith('Can’t reach')){W.sentence='Here’s your sound. Tell me how it should feel.'}renderMic();updatePhone()}
 
 /* ---------- Add to Home Screen hint (browser only, first open) ---------- */
 (()=>{if(STANDALONE||DEBUG)return;let seen=false;try{seen=!!localStorage.getItem('unda-a2hs')}catch(e){}if(seen)return;
