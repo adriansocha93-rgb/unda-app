@@ -3,7 +3,7 @@
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const QS=new URLSearchParams(location.search);
 const KEY='unda-app';
-const SW_V='unda-v4';
+const SW_V='unda-v5';
 if(QS.has('reset')){try{localStorage.removeItem(KEY);localStorage.removeItem(WAVE_KEY);localStorage.removeItem('unda-a2hs');localStorage.removeItem('unda-log');localStorage.removeItem('unda-tester')}catch(e){}history.replaceState(null,'',location.pathname+(QS.has('debug')?'?debug=1':''));location.reload();return}
 const DEBUG=QS.has('debug');
 
@@ -31,20 +31,28 @@ function safe(){const d=document.createElement('div');d.style.cssText='position:
    never a stale 0 read by script), divided by the stage scale --sc. Only the scale is computed in JS:
    fit the width, and also the height so the 763-px design zone + safe areas always fit (short phones). */
 let SC=1;
+/* ZL-002 pt 15: iOS standalone + black-translucent status bar – WebKit can report innerHeight / clientHeight /
+   100% WITHOUT the status bar (e.g. 793 instead of 852). In standalone the stage height is the full screen height
+   (max of every source incl. screen.height in portrait) and #frame is sized from JS, so nothing clips the stage. */
+function screenH(){const sw=screen.width||0,sh=screen.height||0;const portrait=innerHeight>=innerWidth;return portrait?Math.max(sw,sh):Math.min(sw,sh)}
+let layoutLogged=0;
 function layout(){
-  const vw=innerWidth,vh=Math.max(innerHeight,document.documentElement.clientHeight),desk=vw>=600;
+  const vw=innerWidth,desk=vw>=600,vv=window.visualViewport?visualViewport.height:0;
+  const vhBase=Math.max(innerHeight,document.documentElement.clientHeight);
+  const vh=(STANDALONE&&!desk)?Math.max(vhBase,vv,screenH()):vhBase;
   document.body.classList.toggle('desk',desk);
   const fig=QS.has('fig'); // ?fig=1: Figma geometry (status bar + home indicator space), for comparison shots
-  if(desk){SC=Math.min(1,(vh-40)/852);stage.style.height='852px'}
-  else{const [t,b]=safe();const T=Math.max(t,STANDALONE?20:12),B=Math.max(b,12);
-    SC=vw/393;stage.style.height=(vh/SC)+'px'} // ZL-002 pt 9: always full width; the middle zone takes the height difference
+  const fr=$('#frame');
+  if(desk){SC=Math.min(1,(vh-40)/852);stage.style.height='852px';fr.style.height='';document.documentElement.style.minHeight=''}
+  else{SC=vw/393;stage.style.height=(vh/SC)+'px';fr.style.height=vh+'px';document.documentElement.style.minHeight=vh+'px';document.body.style.minHeight=vh+'px'} // pt 9: always full width
   stage.style.transform=`scale(${SC})`;stage.style.setProperty('--sc',SC);stage.style.setProperty('--H',stage.style.height);
   stage.classList.toggle('flat',desk||fig);
   placeWave();
+  if(layoutLogged<2&&typeof log==='function'){const [t,b]=safe();log('layout',{standalone:STANDALONE,innerHeight,clientHeight:document.documentElement.clientHeight,screenHeight:screen.height,screenWidth:screen.width,visualViewport:vv,safeTop:t,safeBottom:b,stageHeightPx:vh,stageHeightDesign:+(vh/SC).toFixed(1),scale:+SC.toFixed(4)});layoutLogged++}
 }
 addEventListener('resize',layout);addEventListener('orientationchange',()=>setTimeout(layout,250));addEventListener('load',layout);
 if(window.visualViewport)visualViewport.addEventListener('resize',layout);
-setTimeout(layout,300);setTimeout(layout,1200);document.addEventListener('visibilitychange',()=>{if(!document.hidden)layout()});
+setTimeout(layout,300);setTimeout(()=>{layoutLogged=1;layout()},1200);document.addEventListener('visibilitychange',()=>{if(!document.hidden)layout()});
 
 /* ---------- wave canvas (one, shared) ---------- */
 const wave=$('#wave');
@@ -261,10 +269,18 @@ const MODE_LABEL={adaptive:'Adaptive',anc:'Noise cancelling',transparency:'Trans
 function noiseLevel(){return P.noise.mode==='adaptive'?60:P.noise.mode==='off'?0:P.noise.level}
 function renderDial(){
   const svg=$('#dial'),N=24,cx=116.5,cy=126,r1=86,r2=101,on=P.noise.mode!=='off',auto=P.noise.mode==='adaptive',lv=noiseLevel();
-  const act=Math.round(lv/100*N);let s='<defs><linearGradient id="tg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FF5C24"/><stop offset="1" stop-color="#922500"/></linearGradient></defs>';
-  for(let i=0;i<=N;i++){const a=Math.PI-(i/N)*Math.PI,cs=Math.cos(a),sn=Math.sin(a);
-    const lit=on&&i<act;const isA=on&&i===act;const ro=isA?r2+5:r2,ri=isA?r1-12:r1;
-    s+=`<line x1="${(cx+cs*ri).toFixed(1)}" y1="${(cy-sn*ri).toFixed(1)}" x2="${(cx+cs*ro).toFixed(1)}" y2="${(cy-sn*ro).toFixed(1)}" stroke="${lit||isA?'url(#tg)':'#8A8684'}" stroke-width="${isA?5:2}" stroke-linecap="round"/>`}
+  const act=Math.round(lv/100*N);let s='';
+  // gradients in user space along each tick: an objectBoundingBox gradient on a vertical/horizontal line has a
+  // zero-size box and is not painted at all (that was the "missing tooth" at the top of the arc)
+  let defs='';
+  const ln=(i,ri,ro,lit,w,id)=>{const a=Math.PI-(i/N)*Math.PI,cs=Math.cos(a),sn=Math.sin(a);const x1=(cx+cs*ro).toFixed(2),y1=(cy-sn*ro).toFixed(2),x2=(cx+cs*ri).toFixed(2),y2=(cy-sn*ri).toFixed(2);
+    if(lit)defs+=`<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"><stop offset="0" stop-color="#FF5C24"/><stop offset="1" stop-color="#922500"/></linearGradient>`;
+    return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${lit?`url(#${id})`:'#8A8684'}" stroke-width="${w}" stroke-linecap="round"/>`};
+  // pt 14: every tick always drawn (even spacing on the whole arc); ticks up to the level orange, the rest grey;
+  // the needle snaps to the tick nearest the level and is drawn on top of it
+  let body='';for(let i=0;i<=N;i++)body+=ln(i,r1,r2,on&&i<=act,2,'dt'+i);
+  if(on)body+=ln(act,r1-12,r2+5,true,5,'dn');
+  s=`<defs>${defs}</defs>`+body;
   svg.innerHTML=s;$('#dial-num').textContent=!on?'Off':auto?'Auto':lv+'%'}
 function renderNoise(){
   const lab=MODE_LABEL[P.noise.mode]||'Adaptive';
