@@ -3,7 +3,7 @@
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const QS=new URLSearchParams(location.search);
 const KEY='unda-app';
-const SW_V='unda-v9';
+const SW_V='unda-v10';
 if(QS.has('reset')){try{localStorage.removeItem(KEY);localStorage.removeItem(WAVE_KEY);localStorage.removeItem('unda-a2hs');localStorage.removeItem('unda-log');localStorage.removeItem('unda-tester')}catch(e){}history.replaceState(null,'',location.pathname+(QS.has('debug')?'?debug=1':''));location.reload();return}
 const DEBUG=QS.has('debug');
 
@@ -275,7 +275,14 @@ AU.el.addEventListener('pause',()=>{AU.playing=false;renderPlayer()});
 AU.el.addEventListener('play',()=>{AU.playing=true;renderPlayer()});
 AU.el.addEventListener('error',()=>{const er=AU.el.error;log('audio_media_error',{code:er&&er.code,track:P.track+1})});
 function renderPlayer(){const tr=TRACKS[P.track];$('#p-title').textContent=tr.t;$('#p-artist').textContent=tr.a;$('#p-count').textContent=`${P.track+1} / 3`;$('#p-cover').style.background=tr.cover;
-  $('#p-play-ic').src=AU.playing?'assets/icons/pause-c.svg':'assets/icons/play-solo-c.svg';$('#p-play').setAttribute('aria-label',AU.playing?'Pause':'Play')}
+  $('#p-play-ic').src=AU.playing?'assets/icons/pause-c.svg':'assets/icons/play-solo-c.svg';$('#p-play').setAttribute('aria-label',AU.playing?'Pause':'Play');
+  // pt 28: mini player shares the same state
+  $('#m-title').textContent=tr.t;$('#m-artist').textContent=tr.a;$('#m-cover').style.background=tr.cover;
+  $('#m-play-ic').src=AU.playing?'assets/icons/pause-c.svg':'assets/icons/play-solo-c.svg';$('#m-play').setAttribute('aria-label',AU.playing?'Pause':'Play');
+  if(AU.playing&&!APP.miniOn){APP.miniOn=true;$('#mini').classList.add('on');$('#mini').setAttribute('aria-hidden','false')}}
+$('#m-play').onclick=()=>{log(AU.playing?'mini_pause':'mini_play',{track:P.track+1});AU.playing?pauseAudio():playAudio()};
+$('#m-next').onclick=()=>{log('mini_next',{from:P.track+1});loadTrack(P.track+1,AU.playing||AU.wanted)};
+$('#mini-open').onclick=()=>{log('mini_open_buds',{track:P.track+1});setView('buds')};
 $('#p-play').onclick=()=>{log(AU.playing?'pause':'play',{track:P.track+1});AU.playing?pauseAudio():playAudio()};
 $('#p-next').onclick=()=>{log('next',{from:P.track+1});loadTrack(P.track+1,AU.playing||AU.wanted)};
 $('#p-prev').onclick=()=>{log('prev',{from:P.track+1});if(AU.el.currentTime>3){AU.el.currentTime=0;return}loadTrack(P.track-1,AU.playing||AU.wanted)};

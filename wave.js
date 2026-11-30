@@ -26,9 +26,9 @@ let S=waveLoad();
 /* music → wave (React to music) – pt 21, 1:1 from Wave Lab (29.11, 23:56).
    Two separate waves. React to music OFF (or paused): the natural wave (organic + breath).
    ON + music playing: the music wave – frozen natural shape (EQ + organic without time) + live spectrum history,
-   no natural motion. Blend M.mix (τ 0.6 s). Constants fixed in the app (reactAmt 1, memory 1.6 s), no sliders. */
+   no natural motion. Blend M.mix (τ 0.6 s). Constants fixed in the app – Adrian's standard 30.11: reactAmt 0.32, memory 0.6 s (Wave Lab defaults are 1 / 1.6 s); no sliders. */
 const M={mix:0};
-const REACT_AMT=1,SPEC_MEM=1.6;
+const REACT_AMT=.32,SPEC_MEM=.6;
 /* ---- music mode: live spectrum history ----
    48 log bands 40 Hz–12 kHz (x: left = bass). Each band: level above its own ~1.5 s average, normalised to the peak
    (decay 0.05/s), Gaussian smoothing across bands (±4), envelope attack 40 ms / release 180 ms.

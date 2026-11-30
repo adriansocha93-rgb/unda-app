@@ -148,6 +148,11 @@
     <!-- Sound view -->
     <div class="view" id="v-sound">
       <div class="pill" id="pill"></div>
+      <!-- pt 28: mini player (Figma Home_Sound_MiniPlayer 477:1276) – appears after the first Play in the session -->
+      <div class="mini top" id="mini" aria-hidden="true">
+        <button class="mtap" id="mini-open" type="button" aria-label="Open Buds"><i class="mcover" id="m-cover"></i><span class="mtxt"><b id="m-title">Funky Jazz Upbeat</b><span id="m-artist">berrydeep</span></span></button>
+        <div class="mctl"><button type="button" id="m-play" aria-label="Pause"><img id="m-play-ic" src="assets/icons/pause-c.svg" alt=""></button><button type="button" id="m-next" aria-label="Next"><img src="assets/icons/play-c.svg" alt=""></button></div>
+      </div>
       <div class="sblock top">
         <div class="lbl">Your sound <button class="gbtn" id="gbtn" type="button"><i class="gd" id="gdot"></i><span id="gname">Unda</span><img src="assets/icons/chevron-down.svg" alt=""></button></div>
         <div class="sent" id="sent"></div>
