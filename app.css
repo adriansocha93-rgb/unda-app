@@ -247,6 +247,7 @@ body.desk #stage{transform-origin:50% 50%;border-radius:52px;box-shadow:0 0 0 9p
 .grab{position:absolute;left:0;right:0;top:0;height:32px;display:flex;justify-content:center;padding-top:8px;touch-action:none;cursor:grab;z-index:2}
 .grab img{width:48px;height:5px}
 .shead{display:flex;justify-content:space-between;align-items:center;padding:32px 24px 8px;font:500 17px/22px var(--hk);color:var(--ink2)}
+.shead .x{width:24px;height:24px;border-radius:999px;background:var(--secondary-light);display:grid;place-items:center} /* circle follows the variable (Adrian 30.11) */
 .shead .x img{width:24px;height:24px}
 #sh-eq{height:447px}
 .gchips{padding:12px 24px;row-gap:8px}
